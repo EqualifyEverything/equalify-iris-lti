@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<title>Equalify Iris</title>
+<style>
+  /* Every color is a token. Each text and boundary pair clears WCAG 2.1 AA
+     (4.5:1 for text, 3:1 for UI boundaries) on the surface it sits on. */
+  :root {
+    --bg:          #f7f8fa;
+    --surface:     #ffffff;
+    --surface-alt: #fbfcfd;
+    --border:      #e4e7ec;
+    --border-firm: #d0d5dd;
+    --text:        #101828;   /* 17.8:1 on surface */
+    --muted:       #667085;   /*  5.3:1 on surface */
+    --accent:      #4338ca;   /*  8.0:1 on surface */
+    --accent-fg:   #ffffff;
+    --accent-soft: #eef2ff;
+    --ring:        #4338ca;
+
+    --ok-bg:   #ecfdf3;  --ok-fg:   #027a48;  /* 5.9:1 */
+    --work-bg: #f2f4f7;  --work-fg: #344054;  /* 9.4:1 */
+    --need-bg: #eff8ff;  --need-fg: #175cd3;  /* 6.1:1 */
+    --warn-bg: #fef3f2;  --warn-fg: #b42318;  /* 6.6:1 */
+
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+    --shadow-lift: 0 4px 8px -2px rgba(16,24,40,.10), 0 2px 4px -2px rgba(16,24,40,.06);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:          #0b0e14;
+      --surface:     #131720;
+      --surface-alt: #171c26;
+      --border:      #232a36;
+      --border-firm: #313a49;
+      --text:        #e6e9ef;   /* 14.1:1 */
+      --muted:       #98a2b3;   /*  6.2:1 */
+      --accent:      #a5b4fc;   /*  8.4:1 */
+      --accent-fg:   #0b0e14;
+      --accent-soft: #1c2130;
+      --ring:        #a5b4fc;
+
+      --ok-bg:   #0f2a1d;  --ok-fg:   #6ce9a6;
+      --work-bg: #1c222d;  --work-fg: #cdd5df;
+      --need-bg: #10243d;  --need-fg: #84caff;
+      --warn-bg: #2d1516;  --warn-fg: #fda29b;
+      --shadow: none;
+      --shadow-lift: none;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    padding: 2.5rem 1.25rem 4rem;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                 "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 68rem; margin: 0 auto; }
+
+  header.page { margin-bottom: 1.75rem; }
+  h1 { font-size: 1.55rem; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 0.3rem; }
+  p.lede { color: var(--muted); margin: 0; max-width: 46rem; }
+  p.admin-link { margin: 0 0 0.5rem; font-size: 0.9rem; }
+  p.admin-link a { color: var(--accent); font-weight: 550; }
+
+  /* The summary tiles are the filters too. */
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0,1fr));
+           gap: 0.75rem; margin: 1.5rem 0 1.25rem; }
+  .tile { text-align: left; font: inherit; cursor: pointer;
+          background: var(--surface); color: var(--text);
+          border: 1px solid var(--border); border-radius: var(--radius);
+          padding: 0.85rem 1rem; box-shadow: var(--shadow);
+          transition: box-shadow .15s ease, border-color .15s ease, transform .15s ease; }
+  .tile:hover { box-shadow: var(--shadow-lift); transform: translateY(-1px); }
+  .tile[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .tile .n { display: block; font-size: 1.6rem; font-weight: 650; letter-spacing: -0.02em; }
+  .tile .k { display: block; font-size: 0.82rem; color: var(--muted); font-weight: 500; }
+
+  .toolbar { display: flex; gap: 0.75rem; align-items: center;
+             flex-wrap: wrap; margin-bottom: 0.9rem; }
+  .search { position: relative; flex: 1 1 18rem; }
+  .search input { width: 100%; font: inherit; color: var(--text);
+                  background: var(--surface); border: 1px solid var(--border-firm);
+                  border-radius: 8px; padding: 0.55rem 0.75rem 0.55rem 2.1rem; }
+  .search input::placeholder { color: var(--muted); }
+  .search input:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px;
+                                border-color: var(--accent); }
+  .search svg { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%);
+                width: 1rem; height: 1rem; color: var(--muted); pointer-events: none; }
+  .live { color: var(--muted); font-size: 0.88rem; margin-left: auto; }
+
+  .card { background: var(--surface); border: 1px solid var(--border);
+          border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  caption { text-align: left; padding: 0; }
+  thead th { position: sticky; top: 0; z-index: 1;
+             background: var(--surface-alt); color: var(--muted);
+             font-size: 0.78rem; font-weight: 600; text-transform: uppercase;
+             letter-spacing: 0.04em; text-align: left;
+             padding: 0.65rem 1rem; border-bottom: 1px solid var(--border); }
+  tbody td { padding: 0.85rem 1rem; border-bottom: 1px solid var(--border);
+             vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: var(--surface-alt); }
+  td.name { font-weight: 550; word-break: break-word; max-width: 26rem; }
+  td.when { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.act { text-align: right; white-space: nowrap; }
+  td.act .btn + .btn { margin-left: 0.4rem; }
+  th.pick, td.pick { width: 2.75rem; padding-right: 0; }
+  td.pick input, th.pick input { width: 1.1rem; height: 1.1rem; margin: 0.15rem 0 0; accent-color: var(--accent); }
+  td.pick input:focus-visible, th.pick input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+  /* Color is never the only cue: each pill names its state and has a dot of
+     its own shape (SC 1.4.1). */
+  .pill { display: inline-flex; align-items: center; gap: 0.4rem;
+          padding: 0.2rem 0.6rem; border-radius: 999px;
+          font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+  .pill .dot { width: 0.45rem; height: 0.45rem; border-radius: 50%;
+               background: currentColor; flex: none; }
+  .pill-done   { background: var(--ok-bg);   color: var(--ok-fg); }
+  .pill-work   { background: var(--work-bg); color: var(--work-fg); }
+  .pill-need   { background: var(--need-bg); color: var(--need-fg); }
+  .pill-warn   { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill-idle   { background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border); }
+  .pill-idle .dot { background: transparent; border: 1.5px solid currentColor; }  /* ring = not started */
+  .pill-work .dot { border-radius: 2px; }          /* square = in flight */
+  .pill-warn .dot { border-radius: 1px; transform: rotate(45deg); }  /* diamond = problem */
+  .reason { display: block; margin-top: 0.35rem; font-size: 0.84rem;
+            color: var(--muted); max-width: 30rem; }
+
+  .btn { display: inline-block; font: inherit; font-size: 0.88rem; font-weight: 550;
+         padding: 0.45rem 0.9rem; border-radius: 8px; text-decoration: none;
+         border: 1px solid transparent; cursor: pointer; min-height: 36px; }
+  .btn-primary { background: var(--accent); color: var(--accent-fg); }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-ghost { background: var(--surface); color: var(--text); border-color: var(--border-firm); }
+  .btn-ghost:hover { background: var(--surface-alt); }
+  .btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .btn:disabled { color: var(--muted); cursor: default; }
+  .btn-primary:disabled { background: var(--surface-alt); border-color: var(--border-firm); filter: none; }
+  .dash { color: var(--muted); }
+
+  .sk { height: 0.85rem; border-radius: 4px; background: var(--work-bg); }
+  .sk-wide { width: 60%; } .sk-mid { width: 40%; } .sk-thin { width: 25%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .sk { animation: pulse 1.4s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+  }
+  .empty { padding: 3rem 1rem; text-align: center; color: var(--muted); }
+  .empty strong { display: block; color: var(--text); font-weight: 600; margin-bottom: 0.3rem; }
+
+  .optin { margin-top: 1.5rem; background: var(--surface); border: 1px solid var(--border);
+           border-radius: var(--radius); padding: 1.1rem 1.25rem; box-shadow: var(--shadow); }
+  .optin h2 { font-size: 0.98rem; margin: 0 0 0.3rem; }
+  .optin p { margin: 0.3rem 0; }
+  .optin .muted { color: var(--muted); font-size: 0.88rem; max-width: 46rem; }
+  .optin button { margin-top: 0.6rem; font: inherit; font-size: 0.88rem; font-weight: 550;
+                  padding: 0.45rem 0.9rem; border-radius: 8px; cursor: pointer;
+                  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); }
+  .optin button[aria-pressed="true"] { background: var(--surface); color: var(--text);
+                                       border-color: var(--border-firm); }
+  .optin button:disabled { opacity: .55; cursor: not-allowed; }
+  .optin button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .state-on  { font-weight: 650; color: var(--ok-fg); }
+  .state-off { font-weight: 650; color: var(--warn-fg); }
+
+  .notice { margin: 0 0 1rem; padding: 0.85rem 1rem; border: 1px solid var(--border-firm);
+            border-left: 4px solid var(--need-fg); border-radius: var(--radius);
+            background: var(--surface); }
+  .notice p { margin: 0 0 0.5rem; max-width: 46rem; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+             overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  /* Below 720px the table becomes stacked cards, so nothing scrolls
+     sideways (SC 1.4.10). */
+  @media (max-width: 720px) {
+    .tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    td.pick { float: left; width: auto; margin-right: 0.6rem; }
+    thead { display: none; }
+    tbody tr { display: block; padding: 0.9rem 1rem; border-bottom: 1px solid var(--border); }
+    tbody td { display: block; border: 0; padding: 0.15rem 0; }
+    td.name { max-width: none; font-size: 1rem; }
+    td.act { text-align: left; margin-top: 0.6rem; }
+    td.when::before { content: "Updated "; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="page">
+    <h1>Equalify Iris</h1>
+    <p class="admin-link" id="admin-link" hidden><a href="/canvas/admin">Iris administration</a>: usage across courses, settings, and who can open it</p>
+    <p class="lede">Hello, {{ user_name }}. Every PDF in this course and where it stands, with anything waiting on your decision first. Pick PDFs that are not converted yet and choose Convert selected.</p>
+  </header>
+
+  <div class="tiles" id="tiles" role="group" aria-label="Filter documents by state" hidden>
+    <button type="button" class="tile" data-filter="needs_you"  aria-pressed="false"><span class="n" data-count="needs_you">0</span><span class="k">Needs you</span></button>
+    <button type="button" class="tile" data-filter="attention"  aria-pressed="false"><span class="n" data-count="attention">0</span><span class="k">Needs attention</span></button>
+    <button type="button" class="tile" data-filter="converting" aria-pressed="false"><span class="n" data-count="converting">0</span><span class="k">Converting</span></button>
+    <button type="button" class="tile" data-filter="not_converted" aria-pressed="false"><span class="n" data-count="not_converted">0</span><span class="k">Not converted</span></button>
+    <button type="button" class="tile" data-filter="done"       aria-pressed="false"><span class="n" data-count="done">0</span><span class="k">Published</span></button>
+  </div>
+
+  <div class="toolbar">
+    <div class="search">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <circle cx="9" cy="9" r="6"></circle><path d="M13.5 13.5 17 17"></path>
+      </svg>
+      <label class="sr-only" for="q">Search documents by filename</label>
+      <input id="q" type="search" placeholder="Search documents…" autocomplete="off">
+    </div>
+    <button type="button" class="btn btn-primary" id="convert" disabled>Convert selected</button>
+    <p class="live" id="status" aria-live="polite"></p>
+  </div>
+
+  <input type="file" id="replace-file" accept="application/pdf,.pdf" hidden>
+
+  <div class="notice" id="canvas-note" hidden>
+    <p id="canvas-note-text"></p>
+    <button type="button" class="btn btn-ghost" id="connect">Connect to Canvas</button>
+  </div>
+
+  <div class="card">
+    <table id="queue">
+      <caption class="sr-only">Documents in this course and their conversion state</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="pick"><input type="checkbox" id="pick-all" aria-label="Select every PDF shown that is not converted"></th>
+          <th scope="col">Document</th>
+          <th scope="col">State</th>
+          <th scope="col">Updated</th>
+          <th scope="col"><span class="sr-only">Action</span></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden></div>
+  </div>
+
+  <section class="optin" id="optin" hidden aria-labelledby="optin-h">
+    <h2 id="optin-h">Automatic conversion for this course</h2>
+    <p id="optin-state" aria-live="polite"></p>
+    <p class="muted" id="optin-help"></p>
+    <p><button type="button" id="optin-btn" aria-pressed="false" disabled>Loading…</button></p>
+  </section>
+</div>
+
+<script>
+  const courseId = "{{ course_id }}";
+  // Shown to the tool's administrators only; the admin page checks again.
+  document.getElementById("admin-link").hidden = "{{ is_admin }}" !== "1";
+  const tbody    = document.getElementById("rows");
+  const table    = document.getElementById("queue");
+  const empty    = document.getElementById("empty");
+  const statusEl = document.getElementById("status");
+  const tiles    = document.getElementById("tiles");
+  const search   = document.getElementById("q");
+
+  // Each state gets a word as well as a color and a dot shape. A privacy
+  // review stops a document before Iris sees it, and "Ready to review"
+  // waits for you to publish. Both need you.
+  const LABELS = {
+    awaiting_approval: ["Privacy review",  "pill-need"],
+    awaiting_review:   ["Ready to review", "pill-need"],
+    published:         ["Published",       "pill-done"],
+    processing:        ["Converting",      "pill-work"],
+    queued:            ["Queued",          "pill-work"],
+    not_converted:     ["Not converted",   "pill-idle"],
+    page_failed:       ["Page blocked",    "pill-warn"],
+    failed:            ["Did not convert", "pill-warn"],
+    rejected:          ["Declined",        "pill-warn"],
+    denied:            ["Privacy denied",  "pill-warn"],
+  };
+
+  // Exact timestamps are unreadable at a glance and relative ones are
+  // ambiguous in a record, so show relative and keep the exact value in
+  // the title for anyone who needs to cite it.
+  function relTime(secs) {
+    if (!secs) return { rel: "", abs: "" };
+    const d = new Date(secs * 1000);
+    const mins = Math.round((Date.now() - d.getTime()) / 60000);
+    let rel;
+    if (mins < 1)        rel = "just now";
+    else if (mins < 60)  rel = `${mins} min ago`;
+    else if (mins < 1440) { const h = Math.round(mins / 60); rel = `${h} hour${h === 1 ? "" : "s"} ago`; }
+    else { const dd = Math.round(mins / 1440); rel = `${dd} day${dd === 1 ? "" : "s"} ago`; }
+    return { rel, abs: d.toLocaleString() };
+  }
+
+  function pillFor(row) {
+    const [label, cls] = LABELS[row.status] || ["Working", "pill-work"];
+    let html = `<span class="pill ${cls}"><span class="dot" aria-hidden="true"></span>${escapeHtml(label)}</span>`;
+    if (row.reason) html += `<span class="reason">${escapeHtml(row.reason)}</span>`;
+    return html;
+  }
+
+  // Only rows that can be acted on get a control, so nothing looks
+  // clickable that isn't.
+  function actionCell(row) {
+    if (row.action_url) {
+      return `<a class="btn btn-primary" href="${escapeHtml(row.action_url)}">Review<span class="sr-only"> ${escapeHtml(row.filename)}</span></a>`;
+    }
+    if (row.status === "published" && row.canvas_page_url) {
+      // A new tab: inside Canvas's frame the page would load Canvas within the tool.
+      return `<a class="btn btn-ghost" href="${escapeHtml(row.canvas_page_url)}" target="_blank" rel="noopener">View page` +
+        `<span class="sr-only"> for ${escapeHtml(row.filename)}, opens in a new tab</span></a>`;
+    }
+    let buttons = "";
+    if (row.can_retry) {
+      buttons += `<button type="button" class="btn btn-ghost" data-retry="${escapeHtml(row.reflow_job_id)}">Try again<span class="sr-only"> converting ${escapeHtml(row.filename)}</span></button>`;
+    }
+    if (row.can_replace) {
+      buttons += ` <button type="button" class="btn btn-ghost" data-replace="${escapeHtml(row.reflow_job_id)}" data-name="${escapeHtml(row.filename)}">Replace file<span class="sr-only"> ${escapeHtml(row.filename)}</span></button>`;
+    }
+    return buttons || '<span class="dash" aria-hidden="true">—</span>';
+  }
+
+  // "Try again" sends a document that did not convert back to the converter.
+  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+
+  // "Replace file" puts a new version of the PDF in the original's place in
+  // Files, and Iris converts that.
+  const replaceInput = document.getElementById("replace-file");
+  let replacing = null;
+  tbody.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-replace]");
+    if (!btn) return;
+    replacing = btn;
+    replaceInput.value = "";
+    replaceInput.click();
+  });
+  replaceInput.addEventListener("change", async () => {
+    const btn = replacing;
+    const file = replaceInput.files && replaceInput.files[0];
+    if (!btn || !file) return;
+    btn.disabled = true;
+    btn.textContent = "Uploading…";
+    statusEl.textContent = `Uploading ${file.name} to replace ${btn.dataset.name}…`;
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const r = await fetch(`/canvas/review/${encodeURIComponent(btn.dataset.replace)}/replace`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: form,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        statusEl.textContent = (data && typeof data.detail === "string")
+          ? data.detail : "Could not replace the file. Please try again.";
+        btn.disabled = false;
+        btn.textContent = "Replace file";
+        return;
+      }
+      statusEl.textContent = data.message || "Replaced.";
+      await load();
+    } catch (_) {
+      statusEl.textContent = "Could not reach the server. Please try again.";
+      btn.disabled = false;
+      btn.textContent = "Replace file";
+    }
+  });
+
+  tbody.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-retry]");
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = "Sending…";
+    try {
+      const r = await fetch(`/canvas/review/${encodeURIComponent(btn.dataset.retry)}/retry`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: "{}",
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        statusEl.textContent = (data && typeof data.detail === "string")
+          ? data.detail : "Could not send the document again. Please try again.";
+        btn.disabled = false;
+        btn.textContent = "Try again";
+        return;
+      }
+      statusEl.textContent = data.message || "Sent again.";
+      btn.textContent = "Sent";
+      setTimeout(load, 4000);
+    } catch (_) {
+      statusEl.textContent = "Could not reach the server. Please try again.";
+      btn.disabled = false;
+      btn.textContent = "Try again";
+    }
+  });
+
+  let allRows = [];
+  let activeFilter = "all";
+  let query = "";
+  // Canvas file ids of the PDFs picked for conversion. Kept across refreshes.
+  const picked = new Set();
+  const convertBtn = document.getElementById("convert");
+  const pickAll = document.getElementById("pick-all");
+
+  function pickable(rows) { return rows.filter(r => r.can_convert); }
+
+  function paintPicks() {
+    const live = new Set(pickable(allRows).map(r => r.canvas_file_id));
+    for (const id of [...picked]) if (!live.has(id)) picked.delete(id);
+    convertBtn.disabled = picked.size === 0;
+    convertBtn.textContent = picked.size ? `Convert selected (${picked.size})` : "Convert selected";
+    const shown = pickable(visibleRows());
+    const on = shown.filter(r => picked.has(r.canvas_file_id)).length;
+    pickAll.disabled = shown.length === 0;
+    pickAll.checked = shown.length > 0 && on === shown.length;
+    pickAll.indeterminate = on > 0 && on < shown.length;
+  }
+
+  tbody.addEventListener("change", (ev) => {
+    const box = ev.target.closest("input[data-pick]");
+    if (!box) return;
+    if (box.checked) picked.add(box.dataset.pick); else picked.delete(box.dataset.pick);
+    paintPicks();
+  });
+
+  pickAll.addEventListener("change", () => {
+    for (const r of pickable(visibleRows())) {
+      if (pickAll.checked) picked.add(r.canvas_file_id); else picked.delete(r.canvas_file_id);
+    }
+    paintRows();
+  });
+
+  convertBtn.addEventListener("click", async () => {
+    const ids = [...picked];
+    if (!ids.length) return;
+    convertBtn.disabled = true;
+    convertBtn.textContent = "Sending…";
+    try {
+      const r = await fetch(`/canvas/review/api/convert?course_id=${encodeURIComponent(courseId)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ file_ids: ids }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        statusEl.textContent = (data && typeof data.detail === "string")
+          ? data.detail : "Could not send the PDFs. Please try again.";
+        paintPicks();
+        return;
+      }
+      picked.clear();
+      statusEl.textContent = data.message || "Sent.";
+      await load();
+    } catch (_) {
+      statusEl.textContent = "Could not reach the server. Please try again.";
+      paintPicks();
+    }
+  });
+
+  // Connecting to Canvas happens in a small window; it reports back when done.
+  const canvasNote = document.getElementById("canvas-note");
+  document.getElementById("connect").addEventListener("click", () => {
+    const url = "/canvas/oauth/authorize?popup=1";
+    if (!window.open(url, "iris_authorize", "width=600,height=720")) window.open(url, "_blank", "noopener");
+  });
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== location.origin || !ev.data || ev.data.type !== "iris-oauth" || !ev.data.ok) return;
+    canvasNote.hidden = true;
+    load();
+  });
+
+  function visibleRows() {
+    return allRows.filter(r => {
+      if (activeFilter !== "all" && r.bucket !== activeFilter) return false;
+      if (query && !r.filename.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  }
+
+  function showEmpty(title, detail) {
+    table.hidden = true;
+    empty.hidden = false;
+    empty.innerHTML = `<strong>${escapeHtml(title)}</strong>${escapeHtml(detail)}`;
+  }
+
+  function paintRows() {
+    const rows = visibleRows();
+    tbody.innerHTML = "";
+    if (!rows.length) {
+      if (!allRows.length) {
+        showEmpty("No PDFs yet", "PDFs in this course's Files show up here, and new uploads are converted on their own.");
+      } else if (query) {
+        showEmpty("No matches", `Nothing matches “${query}”.`);
+      } else {
+        showEmpty("Nothing in this state", "Try another filter.");
+      }
+      return;
+    }
+    table.hidden = false;
+    empty.hidden = true;
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const t = relTime(row.created_at);
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="pick">${row.can_convert
+          ? `<input type="checkbox" data-pick="${escapeHtml(row.canvas_file_id)}" aria-label="Select ${escapeHtml(row.filename)}"${picked.has(row.canvas_file_id) ? " checked" : ""}>`
+          : ""}</td>
+        <td class="name">${escapeHtml(row.filename)}</td>
+        <td>${pillFor(row)}</td>
+        <td class="when">${t.rel
+          ? `<time title="${escapeHtml(t.abs)}">${escapeHtml(t.rel)}</time>`
+          : '<span aria-hidden="true">—</span><span class="sr-only">Not yet</span>'}</td>
+        <td class="act">${actionCell(row)}</td>
+      `;
+      frag.appendChild(tr);
+    }
+    tbody.appendChild(frag);
+    paintPicks();
+  }
+
+  function paintSkeleton() {
+    table.hidden = false;
+    empty.hidden = true;
+    tbody.innerHTML = "";
+    for (let i = 0; i < 3; i++) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td class="pick"></td><td><div class="sk sk-wide"></div></td><td><div class="sk sk-thin"></div></td>
+                      <td><div class="sk sk-thin"></div></td><td><div class="sk sk-mid"></div></td>`;
+      tbody.appendChild(tr);
+    }
+  }
+
+  tiles.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-filter]");
+    if (!btn) return;
+    // Clicking the active tile again clears the filter.
+    const next = btn.dataset.filter;
+    activeFilter = (activeFilter === next) ? "all" : next;
+    for (const b of tiles.querySelectorAll("button[data-filter]")) {
+      b.setAttribute("aria-pressed", b.dataset.filter === activeFilter ? "true" : "false");
+    }
+    paintRows();
+  });
+
+  search.addEventListener("input", () => {
+    query = search.value.trim().toLowerCase();
+    paintRows();
+  });
+
+  async function load() {
+    if (!allRows.length) paintSkeleton();
+    try {
+      const resp = await fetch(`/canvas/review/api/files?course_id=${encodeURIComponent(courseId)}`,
+                               { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      allRows = data.files || [];
+      const counts = data.counts || {};
+      canvasNote.hidden = !data.canvas_error;
+      if (data.canvas_error) document.getElementById("canvas-note-text").textContent = data.canvas_error;
+      tiles.hidden = allRows.length === 0;
+      for (const el of tiles.querySelectorAll("[data-count]")) {
+        el.textContent = counts[el.dataset.count] || 0;
+      }
+      const needs = counts.needs_you || 0;
+      statusEl.textContent = needs
+        ? `${needs} document${needs === 1 ? "" : "s"} waiting on your decision`
+        : (allRows.length ? "Nothing is waiting on you" : "");
+      paintRows();
+    } catch (err) {
+      statusEl.textContent = "";
+      showEmpty("Could not load documents", err.message);
+    }
+  }
+
+  // Documents change state on their own, so a screen left open goes stale
+  // within a minute. Refresh quietly rather than making people reload.
+  setInterval(load, 30000);
+
+  // Iris does nothing to a course until someone turns it on here. The
+  // drop folder still works either way, which is how most people start.
+  const optinBox   = document.getElementById("optin");
+  const optinHead  = document.getElementById("optin-h");
+  const optinState = document.getElementById("optin-state");
+  const optinHelp  = document.getElementById("optin-help");
+  const optinBtn   = document.getElementById("optin-btn");
+  // Whether Iris converts new uploads without the switch (null until known).
+  let newUploads = null;
+
+  function paintOptin(d) {
+    newUploads = !!d.new_uploads;
+    if (!d.required) { optinBox.hidden = true; return; }   // operator forced always-on
+    optinBox.hidden = false;
+    const on = !!d.enabled;
+    let help;
+    if (newUploads) {
+      // New uploads are converted anyway; the switch adds what was already here.
+      optinHead.textContent = "PDFs already in this course";
+      optinState.innerHTML = on
+        ? 'Iris is converting <span class="state-on">every PDF</span> in this course, including the ones that were here before.'
+        : 'Iris converts each PDF uploaded to this course. The PDFs that were here before <span class="state-off">stay as they are</span>.';
+      help = on
+        ? "It also checks the course's modules, pages and assignments for PDFs."
+        : "Turn this on to convert those too, from the course's files, modules, pages and assignments.";
+      if (on && d.enabled_by) help += " Turned on by " + d.enabled_by + ".";
+      optinHelp.textContent = help;
+      optinBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      optinBtn.textContent = on ? "Only convert new uploads" : "Convert the PDFs already here too";
+    } else {
+      optinState.innerHTML = on
+        ? 'Automatic conversion is <span class="state-on">ON</span> for this course.'
+        : 'Automatic conversion is <span class="state-off">OFF</span> for this course.';
+      help = on
+        ? "Iris checks this course's files, modules, pages and assignments and converts new documents as they appear."
+        : "Iris is not scanning this course. Nothing is converted unless you put it in the drop folder.";
+      if (d.drop_folder) {
+        help += ' Either way, you can copy a single PDF into the "' + d.drop_folder +
+                '" folder in Course Files to convert just that one.';
+      }
+      if (on && d.enabled_by) help += " Turned on by " + d.enabled_by + ".";
+      optinHelp.textContent = help;
+      optinBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      optinBtn.textContent = on ? "Turn off automatic conversion" : "Turn on automatic conversion";
+    }
+    optinBtn.disabled = !d.can_change;
+    if (!d.can_change) {
+      optinHelp.textContent += " Only an instructor in this course can change this.";
+    }
+  }
+
+  async function loadOptin() {
+    try {
+      const r = await fetch(`/canvas/review/api/optin?course_id=${encodeURIComponent(courseId)}`,
+                            { credentials: "same-origin" });
+      if (!r.ok) { optinBox.hidden = true; return; }
+      paintOptin(await r.json());
+    } catch (_) { optinBox.hidden = true; }
+  }
+
+  optinBtn.addEventListener("click", async () => {
+    const turningOn = optinBtn.getAttribute("aria-pressed") !== "true";
+    optinBtn.disabled = true;
+    optinBtn.textContent = turningOn ? "Turning on…" : "Turning off…";
+    try {
+      const r = await fetch(`/canvas/review/api/optin?course_id=${encodeURIComponent(courseId)}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ enabled: turningOn }),
+      });
+      if (!r.ok) {
+        const msg = r.status === 403
+          ? "Only an instructor in this course can change this."
+          : "Could not change the setting. Please try again.";
+        optinState.textContent = msg;
+        optinBtn.disabled = false;
+        return;
+      }
+      await loadOptin();
+    } catch (_) {
+      optinState.textContent = "Could not reach Iris. Please try again.";
+      optinBtn.disabled = false;
+    }
+  });
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  }
+
+  loadOptin();
+  load();
+</script>
+</body>
+</html>

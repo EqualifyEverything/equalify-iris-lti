@@ -1,0 +1,17 @@
+# A temporary public HTTPS address for trying the tool with Canvas before it
+# has a real one, through a Cloudflare quick tunnel. The address changes every
+# time the tunnel starts.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml logs cloudflared | grep trycloudflare.com
+#
+# Put that address in LTI_PUBLIC_URL (and in the Canvas developer keys), then
+# restart the connector.
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://connector:8000
+    depends_on:
+      connector:
+        condition: service_healthy
+    restart: unless-stopped

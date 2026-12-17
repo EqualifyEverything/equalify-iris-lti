@@ -1,0 +1,10 @@
+# Development: reload on code changes, and allow starting without the
+# production keys. Use with:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  connector:
+    environment:
+      ENVIRONMENT: dev
+    volumes:
+      - ./connector:/app/connector:ro
+    command: ["uvicorn", "connector.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--reload", "--reload-dir", "/app/connector"]

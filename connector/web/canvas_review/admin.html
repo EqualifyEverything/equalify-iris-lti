@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<title>Iris administration</title>
+<style>
+  /* The same tokens as the instructor page, so the two read as one tool.
+     Every text and boundary pair clears WCAG 2.1 AA on its own surface. */
+  :root {
+    --bg: #f7f8fa; --surface: #ffffff; --surface-alt: #fbfcfd;
+    --border: #e4e7ec; --border-firm: #d0d5dd;
+    --text: #101828; --muted: #667085;
+    --accent: #4338ca; --accent-fg: #ffffff; --ring: #4338ca;
+    --ok-fg: #027a48; --warn-bg: #fef3f2; --warn-fg: #b42318;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0e14; --surface: #131720; --surface-alt: #171c26;
+      --border: #232a36; --border-firm: #313a49;
+      --text: #e6e9ef; --muted: #98a2b3;
+      --accent: #a5b4fc; --accent-fg: #0b0e14; --ring: #a5b4fc;
+      --ok-fg: #6ce9a6; --warn-bg: #2d1516; --warn-fg: #fda29b;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 2.5rem 1.25rem 4rem; background: var(--bg); color: var(--text);
+         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+         font-size: 15px; line-height: 1.5; }
+  .wrap { max-width: 68rem; margin: 0 auto; }
+  h1 { font-size: 1.55rem; line-height: 1.25; letter-spacing: -0.02em; margin: 0 0 0.3rem; }
+  h2 { font-size: 1.15rem; margin: 2.25rem 0 0.75rem; }
+  h3 { font-size: 0.98rem; margin: 1.5rem 0 0.5rem; }
+  p.lede { color: var(--muted); margin: 0; max-width: 46rem; }
+  .muted { color: var(--muted); }
+
+  /* Each number sits at the foot of its tile, so a label that runs to two
+     lines doesn't push its number below the others in the row. */
+  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+             gap: 0.75rem; margin: 0; }
+  .figures div { display: flex; flex-direction: column; gap: 0.6rem;
+                 background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+                 padding: 0.85rem 1rem; box-shadow: var(--shadow); }
+  .figures dt { font-size: 0.85rem; line-height: 1.35; color: var(--muted); }
+  .figures dd { margin: auto 0 0; font-size: 1.5rem; line-height: 1.2; font-weight: 650;
+                font-variant-numeric: tabular-nums; }
+
+  /* Label on the left, count on the right, so the counts form one column. */
+  .tallies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+             gap: 0 1.5rem; align-items: start; }
+  .tally { margin: 0; padding: 0.2rem 1rem; }
+  .tally div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+               padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+  .tally div:last-child { border-bottom: 0; }
+  .tally dd { margin: 0; min-width: 3ch; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tally dd.zero { color: var(--muted); font-weight: 400; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+          box-shadow: var(--shadow); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 0.7rem 1rem; border-bottom: 1px solid var(--border); }
+  thead th { background: var(--surface-alt); color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  a { color: var(--accent); }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .remove:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+  fieldset { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+             margin: 0 0 1rem; padding: 0.5rem 1.25rem 1rem; box-shadow: var(--shadow); }
+  legend { font-weight: 650; padding: 0 0.35rem; }
+  .setting { padding: 0.85rem 0; border-bottom: 1px solid var(--border); }
+  .setting:last-child { border-bottom: 0; }
+  .setting label { font-weight: 550; }
+  .setting .check { display: flex; gap: 0.6rem; align-items: flex-start; }
+  .setting .check input { width: 1.1rem; height: 1.1rem; margin: 0.2rem 0 0; accent-color: var(--accent); flex: none; }
+  .setting input[type=number], .setting input[type=text] {
+    display: block; margin-top: 0.35rem; font: inherit; color: var(--text); background: var(--surface);
+    border: 1px solid var(--border-firm); border-radius: 8px; padding: 0.45rem 0.6rem; }
+  .setting input[type=number] { width: 9rem; }
+  .setting input[type=text] { width: 100%; max-width: 32rem; }
+  .setting .help { display: block; margin-top: 0.25rem; font-size: 0.88rem; color: var(--muted); max-width: 46rem; }
+  .setting .changed { display: block; margin-top: 0.35rem; font-size: 0.88rem; }
+  .link-button { font: inherit; font-size: 0.88rem; color: var(--accent); background: none; border: 0;
+                 padding: 0; text-decoration: underline; cursor: pointer; }
+
+  .btn { font: inherit; font-weight: 550; padding: 0.5rem 1rem; border-radius: 8px; cursor: pointer;
+         border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); min-height: 38px; }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .actions { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+  #save-status.error { color: var(--warn-fg); background: var(--warn-bg); padding: 0.4rem 0.6rem; border-radius: 6px; }
+  #save-status.ok { color: var(--ok-fg); }
+  ol.changes { padding-left: 1.25rem; margin: 0; }
+  ol.changes li { margin: 0.3rem 0; }
+
+  .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+                     clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .add-person { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: flex-end; margin: 1rem 0 0; }
+  .add-person .field { display: flex; flex-direction: column; gap: 0.3rem; max-width: 100%; }
+  .add-person label { font-weight: 550; }
+  .add-person input { font: inherit; color: var(--text); background: var(--surface); max-width: 100%;
+                      border: 1px solid var(--border-firm); border-radius: 8px; padding: 0.45rem 0.6rem; }
+  .add-person select { font: inherit; color: var(--text); background: var(--surface);
+                       border: 1px solid var(--border-firm); border-radius: 8px; padding: 0.45rem 0.6rem; }
+  #person-value { width: 12rem; }
+  #person-name { width: 18rem; }
+  td.remove-cell { text-align: right; }
+  .remove { font: inherit; font-size: 0.9rem; color: var(--warn-fg); background: none; border: 0; padding: 0;
+            text-decoration: underline; cursor: pointer; }
+  #people-status.error { color: var(--warn-fg); background: var(--warn-bg); padding: 0.4rem 0.6rem; border-radius: 6px; }
+  #people-status.ok { color: var(--ok-fg); }
+  .status-line.error { color: var(--warn-fg); background: var(--warn-bg); padding: 0.4rem 0.6rem; border-radius: 6px; }
+  .status-line.ok { color: var(--ok-fg); }
+
+  .campus-name { margin: 0 0 0.4rem; font-weight: 550; }
+  .notice { margin: 1rem 0 0; padding: 0.6rem 0.8rem; border-radius: 8px; max-width: 46rem;
+            background: var(--warn-bg); color: var(--warn-fg); }
+  details.campus { margin: 0 0 0.75rem; }
+  details.campus > summary { cursor: pointer; padding: 0.8rem 1rem; display: flex; flex-wrap: wrap;
+                             gap: 0.25rem 1rem; align-items: baseline; }
+  details.campus > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .campus-title { font-weight: 650; }
+  .badge { font-size: 0.8rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px;
+           background: var(--warn-bg); color: var(--warn-fg); }
+  .campus-spend { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .campus-body { border-top: 1px solid var(--border); padding: 0.75rem 1rem 1rem; }
+  dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.35rem 1.25rem; margin: 0 0 1rem; }
+  dl.facts dt { color: var(--muted); }
+  dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  .campus-form { display: grid; gap: 0.85rem; max-width: 40rem; }
+  .campus-form label { font-weight: 550; display: block; margin-bottom: 0.3rem; }
+  .campus-form input, .campus-form select, .campus-form textarea, .add-person input[type=password] {
+    font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-firm);
+    border-radius: 8px; padding: 0.45rem 0.6rem; width: 100%; }
+  .campus-form .help { display: block; font-size: 0.88rem; color: var(--muted); margin-top: 0.25rem; }
+  .invite-link { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; }
+  #invite-name { width: 16rem; }
+  #invite-canvas { width: 20rem; }
+  #invite-slug { width: 11rem; }
+
+  @media (max-width: 720px) {
+    thead { display: none; }
+    tbody tr { display: block; padding: 0.6rem 1rem; border-bottom: 1px solid var(--border); }
+    tbody td { display: flex; justify-content: space-between; border: 0; padding: 0.15rem 0; }
+    tbody td::before { content: attr(data-label); color: var(--muted); padding-right: 1rem; }
+    td.n { text-align: right; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Iris administration</h1>
+    <p class="campus-name">{{ campus_name }}</p>
+    <p class="lede">Usage across this campus's courses, and the settings that apply to them. Changes take effect at once; nothing needs restarting.</p>
+    <p class="notice" id="paused-notice" hidden>Equalify Iris is paused for this campus. No documents are converted until it resumes; documents already published stay where they are.</p>
+  </header>
+
+  <section aria-labelledby="usage-h">
+    <h2 id="usage-h">Usage</h2>
+    <p id="iris-line" hidden></p>
+    <p id="usage-status" class="muted" role="status">Loading…</p>
+    <dl class="figures" id="figures" hidden></dl>
+
+    <div class="tallies" id="tallies" hidden>
+      <div>
+        <h3>Documents by state</h3>
+        <dl class="card tally" id="states"></dl>
+      </div>
+      <div>
+        <h3>Decided this month</h3>
+        <dl class="card tally" id="decisions"></dl>
+      </div>
+    </div>
+
+    <h3 id="courses-h" hidden>Courses</h3>
+    <div class="card" id="courses-card" hidden>
+      <table aria-labelledby="courses-h">
+        <thead><tr>
+          <th scope="col">Course</th>
+          <th scope="col" class="n">Documents</th>
+          <th scope="col" class="n">Published</th>
+          <th scope="col" class="n">Pages converted</th>
+          <th scope="col" class="n">Spent this month</th>
+        </tr></thead>
+        <tbody id="courses"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="settings-h">
+    <h2 id="settings-h">Settings</h2>
+    <form id="settings" novalidate>
+      <div id="groups"><p class="muted">Loading…</p></div>
+      <div class="actions">
+        <button type="submit" class="btn" id="save" disabled>Save changes</button>
+        <p id="save-status" aria-live="polite"></p>
+      </div>
+    </form>
+  </section>
+
+  <section aria-labelledby="apikey-h" id="apikey-section" hidden>
+    <h2 id="apikey-h">Canvas API key</h2>
+    <p class="lede" id="apikey-lede">Instructors connect Equalify Iris to Canvas with this developer API key, once
+      each. It is a key in your Canvas's Developer Keys, with the redirect URI and scopes from the setup steps.</p>
+    <p id="apikey-state"></p>
+    <form id="apikey" class="add-person" novalidate>
+      <div class="field">
+        <label for="apikey-id">Client ID</label>
+        <input id="apikey-id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="apikey-lede">
+      </div>
+      <div class="field">
+        <label for="apikey-secret">Key</label>
+        <input id="apikey-secret" type="password" autocomplete="off" spellcheck="false">
+      </div>
+      <button type="submit" class="btn" id="apikey-btn">Save the key</button>
+    </form>
+    <p id="apikey-status" class="status-line" aria-live="polite"></p>
+  </section>
+
+  <section aria-labelledby="people-h">
+    <h2 id="people-h">Who can open this page</h2>
+    <p class="lede" id="people-lede">Root account administrators in Canvas can always open this page. To give
+      someone else access, whether or not they are a Canvas administrator, add them by login ID or by Canvas
+      user ID. A login ID is the username a person signs in to Canvas with; many schools call it a NetID or
+      campus username. A Canvas user ID is the number at the end of the person's Canvas profile address, such
+      as 12345 in /users/12345. People added here open this page from Equalify Iris in any course they teach
+      or design, with the Iris administration link at the top.</p>
+    <div class="card" id="people-card" hidden>
+      <table aria-labelledby="people-h">
+        <thead><tr>
+          <th scope="col">Name</th>
+          <th scope="col">Login ID</th>
+          <th scope="col" class="n">Canvas user ID</th>
+          <th scope="col">Added by</th>
+          <th scope="col"><span class="visually-hidden">Remove</span></th>
+        </tr></thead>
+        <tbody id="people"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="no-people">Nobody yet.</p>
+    <form id="add-person" class="add-person" novalidate>
+      <div class="field">
+        <label for="person-kind">Add by</label>
+        <select id="person-kind" name="kind">
+          <option value="login_id" selected>Login ID</option>
+          <option value="canvas_user_id">Canvas user ID</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="person-value" id="person-value-label">Login ID</label>
+        <input id="person-value" name="value" type="text" autocomplete="off" autocapitalize="none"
+               spellcheck="false" required aria-describedby="people-lede">
+      </div>
+      <div class="field">
+        <label for="person-name">Name</label>
+        <input id="person-name" name="name" type="text" autocomplete="off">
+      </div>
+      <button type="submit" class="btn" id="add-person-btn">Add</button>
+    </form>
+    <p id="people-status" aria-live="polite"></p>
+  </section>
+
+  <section aria-labelledby="changes-h">
+    <h2 id="changes-h">Recent changes</h2>
+    <p class="muted" id="no-changes" hidden>No changes yet.</p>
+    <ol class="changes" id="changes"></ol>
+  </section>
+
+  <section aria-labelledby="campuses-h" id="campuses-section" hidden>
+    <h2 id="campuses-h">Campuses</h2>
+    <p class="lede">Every campus this service runs for. Each one's documents, settings and administrators are its
+      own. Pausing a campus stops new conversions there. A monthly cap limits what a campus on the shared Iris
+      spends; its own course caps apply too.</p>
+    <p id="campuses-status" class="muted" role="status">Loading…</p>
+    <div id="campuses"></div>
+
+    <h3 id="invites-h">Invites</h3>
+    <p class="lede" id="invites-lede">An invite lets a campus's Canvas administrator add Equalify Iris to that
+      campus's Canvas. Send them its link: it shows the steps, and it works only from the Canvas you name, until it
+      expires.</p>
+    <div class="card" id="invites-card" hidden>
+      <table aria-labelledby="invites-h">
+        <thead><tr>
+          <th scope="col">Campus</th>
+          <th scope="col">Link to send</th>
+          <th scope="col">Expires</th>
+          <th scope="col"><span class="visually-hidden">Revoke</span></th>
+        </tr></thead>
+        <tbody id="invites"></tbody>
+      </table>
+    </div>
+    <p class="muted" id="no-invites">No open invites.</p>
+    <form id="invite" class="add-person" novalidate>
+      <div class="field">
+        <label for="invite-name">Campus name</label>
+        <input id="invite-name" type="text" autocomplete="off" required>
+      </div>
+      <div class="field">
+        <label for="invite-canvas">Canvas address</label>
+        <input id="invite-canvas" type="url" autocomplete="off" spellcheck="false" placeholder="https://school.instructure.com" required>
+      </div>
+      <div class="field">
+        <label for="invite-slug">Short name (optional)</label>
+        <input id="invite-slug" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="invite-slug-help">
+      </div>
+      <button type="submit" class="btn" id="invite-btn">Create invite</button>
+    </form>
+    <p class="muted" id="invite-slug-help">The short name names the campus in the server's records, such as
+      example-state. Left blank, it comes from the campus name.</p>
+    <p id="invite-status" class="status-line" aria-live="polite"></p>
+  </section>
+</div>
+
+<script>
+  const canvasOrigin = "{{ canvas_origin }}";
+  const isOperator = "{{ is_operator }}" === "1";
+  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+
+  const STATES = {
+    processing: "Converting",
+    awaiting_approval: "Held by the privacy check",
+    awaiting_review: "Waiting for review",
+    published: "Published",
+    rejected: "Rejected",
+    denied: "Not sent after the privacy check",
+    failed: "Did not convert",
+    page_failed: "Canvas page not written",
+  };
+  const DECISIONS = {
+    approve: "Published",
+    unpublish: "Unpublished",
+    reject: "Rejected",
+    pii_approve: "Sent to Iris after the privacy check",
+    pii_deny: "Kept from Iris by the privacy check",
+  };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  }
+  const number = n => Number(n || 0).toLocaleString();
+  const dollars = cents => (Number(cents || 0) / 100).toLocaleString(undefined, { style: "currency", currency: "USD" });
+
+  async function loadUsage() {
+    const status = document.getElementById("usage-status");
+    try {
+      const r = await fetch("/canvas/admin/api/usage", { credentials: "same-origin" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const u = await r.json();
+      const by = u.by_status || {};
+      const iris = document.getElementById("iris-line");
+      if (u.iris) {
+        iris.innerHTML = u.iris.public
+          ? `Documents are converted by the <strong>public Iris</strong> at ${escapeHtml(u.iris.url)}, the default. ` +
+            "It is open: anyone who can reach it can read what it converted, so keep the privacy check on. " +
+            "To keep documents private, run your own Iris (IRIS_API_BASE_URL and IRIS_API_TOKEN)."
+          : u.iris.shared
+            ? "Documents are converted by the Iris this service shares among its campuses."
+            : `Documents are converted by your Iris at <strong>${escapeHtml(u.iris.url)}</strong>.`;
+        iris.hidden = false;
+      }
+      const waiting = (by.awaiting_review || 0) + (by.awaiting_approval || 0);
+      const figures = [
+        ["Documents", number(u.documents)],
+        ["Published", number(by.published)],
+        ["Waiting on instructors", number(waiting)],
+        ["Pages converted this month", number(u.pages_converted_this_month)],
+        ["Pages converted in all", number(u.pages_converted)],
+        // With a cap on the whole campus, what counts against it.
+        u.campus && u.campus.cap_cents
+          ? [`Spent this month, of a ${dollars(u.campus.cap_cents)} cap`, dollars(u.campus.spend_this_month_cents)]
+          : ["Spent this month", dollars(u.spend_this_month_cents)],
+      ];
+      const fig = document.getElementById("figures");
+      fig.innerHTML = figures.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("");
+      fig.hidden = false;
+
+      // Every state and decision is listed, zeros included, so the two lists
+      // keep their shape; a zero is drawn lighter than a count.
+      const tally = (id, labels, counts) => {
+        document.getElementById(id).innerHTML = Object.entries(labels).map(([key, label]) => {
+          const n = Number(counts[key] || 0);
+          return `<div><dt>${escapeHtml(label)}</dt><dd${n ? "" : ' class="zero"'}>${number(n)}</dd></div>`;
+        }).join("");
+      };
+      tally("states", STATES, by);
+      tally("decisions", DECISIONS, u.decisions_this_month || {});
+
+      const rows = (u.courses || []).map(c => {
+        const name = `Course ${escapeHtml(c.course_id)}`;
+        const link = canvasOrigin
+          ? `<a href="${escapeHtml(canvasOrigin)}/courses/${encodeURIComponent(c.course_id)}" target="_top">${name}</a>` : name;
+        return `<tr><td data-label="Course">${link}</td>` +
+          `<td class="n" data-label="Documents">${number(c.documents)}</td>` +
+          `<td class="n" data-label="Published">${number(c.published)}</td>` +
+          `<td class="n" data-label="Pages converted">${number(c.pages)}</td>` +
+          `<td class="n" data-label="Spent this month">${dollars(c.spend_month_cents)}</td></tr>`;
+      });
+      document.getElementById("courses").innerHTML = rows.join("");
+      for (const id of ["tallies", "courses-h", "courses-card"]) {
+        document.getElementById(id).hidden = false;
+      }
+      document.getElementById("courses-card").hidden = rows.length === 0;
+      status.textContent = rows.length ? "" : "No course has used Iris yet.";
+    } catch (err) {
+      status.textContent = `Could not load usage (${err.message}).`;
+    }
+  }
+
+  let current = [];
+
+  function inputFor(s) {
+    const id = `s-${s.name}`;
+    const help = s.help ? `<span class="help" id="${id}-help">${escapeHtml(s.help)}</span>` : "";
+    const described = s.help ? ` aria-describedby="${id}-help"` : "";
+    const changed = s.changed
+      ? `<span class="changed">Changed here. The environment sets <strong>${escapeHtml(show(s, s.environment))}</strong>. ` +
+        `<button type="button" class="link-button" data-reset="${escapeHtml(s.name)}">Use the environment's value</button></span>`
+      : "";
+    if (s.kind === "bool") {
+      return `<div class="setting"><div class="check"><input type="checkbox" id="${id}" name="${escapeHtml(s.name)}"` +
+        `${s.value ? " checked" : ""}${described}><div><label for="${id}">${escapeHtml(s.label)}</label>${help}${changed}</div></div></div>`;
+    }
+    const type = s.kind === "int" ? ' type="number" min="0" step="1" inputmode="numeric"' : ' type="text"';
+    return `<div class="setting"><label for="${id}">${escapeHtml(s.label)}</label>${help}` +
+      `<input${type} id="${id}" name="${escapeHtml(s.name)}" value="${escapeHtml(s.value ?? "")}"${described}>${changed}</div>`;
+  }
+
+  function show(s, value) {
+    if (s.kind === "bool") return value ? "on" : "off";
+    return value === "" || value === null || value === undefined ? "blank" : String(value);
+  }
+
+  function paintCampus(campus) {
+    if (!campus) return;
+    document.getElementById("paused-notice").hidden = !campus.paused;
+    document.getElementById("apikey-section").hidden = !!campus.home;
+    document.getElementById("apikey-state").innerHTML = campus.api_key_set
+      ? `In use: the key with client ID <strong>${escapeHtml(campus.api_client_id)}</strong>. Save another to replace it.`
+      : "Not set yet. Instructors can't connect Equalify Iris to Canvas until it is.";
+  }
+
+  function paintSettings(data) {
+    paintCampus(data.campus);
+    current = data.settings || [];
+    const groups = {};
+    for (const s of current) (groups[s.group] = groups[s.group] || []).push(s);
+    document.getElementById("groups").innerHTML = Object.entries(groups).map(([group, items]) =>
+      `<fieldset><legend>${escapeHtml(group)}</legend>${items.map(inputFor).join("")}</fieldset>`).join("");
+    document.getElementById("save").disabled = false;
+    paintChanges(data.changes);
+    paintPeople(data.people);
+  }
+
+  function paintChanges(changes) {
+    const log = (changes || []).map(c => {
+      const when = new Date(c.at * 1000).toLocaleString();
+      const by = escapeHtml(c.by || "Someone");
+      if (c.text) return `<li>${escapeHtml(when)}: ${by} ${escapeHtml(c.text)}.</li>`;
+      return `<li>${escapeHtml(when)}: ${by} changed “${escapeHtml(c.label)}” ` +
+        `from ${escapeHtml(JSON.stringify(c.old))} to ${escapeHtml(JSON.stringify(c.new))}.</li>`;
+    });
+    document.getElementById("changes").innerHTML = log.join("");
+    document.getElementById("no-changes").hidden = log.length > 0;
+  }
+
+  const KIND = { login_id: "login ID", canvas_user_id: "Canvas user ID" };
+
+  function paintPeople(people) {
+    const rows = (people || []).map(p => {
+      const value = escapeHtml(p.value);
+      const name = p.name ? escapeHtml(p.name) : '<span class="muted">No name given</span>';
+      const login = p.kind === "login_id" ? value : "";
+      const id = p.kind === "canvas_user_id" ? value : "";
+      const added = p.source === "environment"
+        ? '<span class="muted">Set in TOOL_ADMINS</span>'
+        : `${escapeHtml(p.added_by || "Someone")}, ${escapeHtml(new Date((p.added_at || 0) * 1000).toLocaleDateString())}`;
+      const who = p.name ? escapeHtml(p.name) : `${KIND[p.kind] || ""} ${value}`;
+      const remove = p.source === "environment" ? "" :
+        `<button type="button" class="remove" data-remove="${escapeHtml(p.key)}">Remove` +
+        `<span class="visually-hidden"> ${who}</span></button>`;
+      return `<tr><td data-label="Name">${name}</td><td data-label="Login ID">${login}</td>` +
+        `<td class="n" data-label="Canvas user ID">${id}</td>` +
+        `<td data-label="Added by">${added}</td><td class="remove-cell">${remove}</td></tr>`;
+    });
+    document.getElementById("people").innerHTML = rows.join("");
+    document.getElementById("people-card").hidden = rows.length === 0;
+    document.getElementById("no-people").hidden = rows.length > 0;
+  }
+
+  // A change to the people list, answered with the settings, the people and the log.
+  async function sendPeople(url, method, body) {
+    try {
+      const r = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        return { ok: false, message: typeof data.detail === "string" ? data.detail : `Could not save (HTTP ${r.status}).` };
+      }
+      paintPeople(data.people);
+      paintChanges(data.changes);
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, message: "Could not reach the server. Please try again." };
+    }
+  }
+
+  const kindEl = document.getElementById("person-kind");
+  const valueEl = document.getElementById("person-value");
+  kindEl.addEventListener("change", () => {
+    const byId = kindEl.value === "canvas_user_id";
+    document.getElementById("person-value-label").textContent = byId ? "Canvas user ID" : "Login ID";
+    valueEl.inputMode = byId ? "numeric" : "text";
+  });
+
+  document.getElementById("add-person").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const status = document.getElementById("people-status");
+    const nameEl = document.getElementById("person-name");
+    const kind = kindEl.value;
+    const value = valueEl.value.trim();
+    status.className = "";
+    const problem = kind === "canvas_user_id"
+      ? (/^[0-9]+$/.test(value) ? "" : "Enter the person's Canvas user ID: a number, such as 12345.")
+      : (/^\S+$/.test(value) ? "" : "Enter the login ID the person signs in to Canvas with, such as jdoe12.");
+    if (problem) {
+      status.className = "error";
+      status.textContent = problem;
+      valueEl.focus();
+      return;
+    }
+    const btn = document.getElementById("add-person-btn");
+    btn.disabled = true;
+    status.textContent = "Adding…";
+    const result = await sendPeople("/canvas/admin/api/people", "POST", { kind, value, name: nameEl.value.trim() });
+    btn.disabled = false;
+    if (!result.ok) {
+      status.className = "error";
+      status.textContent = result.message;
+      return;
+    }
+    valueEl.value = "";
+    nameEl.value = "";
+    status.className = "ok";
+    status.textContent = "Added. They can open this page from now on.";
+  });
+
+  document.getElementById("people").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-remove]");
+    if (!btn) return;
+    const status = document.getElementById("people-status");
+    btn.disabled = true;
+    const result = await sendPeople(`/canvas/admin/api/people?key=${encodeURIComponent(btn.dataset.remove)}`, "DELETE");
+    status.className = result.ok ? "ok" : "error";
+    status.textContent = result.ok ? "Removed." : result.message;
+    if (!result.ok) { btn.disabled = false; return; }
+    // The row is gone, so focus goes to the form.
+    valueEl.focus();
+  });
+
+  document.getElementById("apikey").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const status = document.getElementById("apikey-status");
+    const idEl = document.getElementById("apikey-id");
+    const secretEl = document.getElementById("apikey-secret");
+    const clientId = idEl.value.trim();
+    status.className = "status-line";
+    if (!/^[0-9]+$/.test(clientId) || !secretEl.value.trim()) {
+      status.className = "status-line error";
+      status.textContent = "Enter the API key's client ID, a number, and its key.";
+      (clientId ? secretEl : idEl).focus();
+      return;
+    }
+    const btn = document.getElementById("apikey-btn");
+    btn.disabled = true;
+    status.textContent = "Saving…";
+    const result = await send("/canvas/admin/api/api-key", "POST", { client_id: clientId, client_secret: secretEl.value.trim() });
+    btn.disabled = false;
+    if (!result.ok) {
+      status.className = "status-line error";
+      status.textContent = result.message;
+      return;
+    }
+    secretEl.value = "";
+    idEl.value = "";
+    paintSettings(result.data);
+    status.className = "status-line ok";
+    status.textContent = "Saved. Instructors connect with this key from now on.";
+  });
+
+  // A change sent as JSON with the CSRF token: { ok, data } or { ok: false, message }.
+  async function send(url, method, body) {
+    try {
+      const r = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        return { ok: false, message: typeof data.detail === "string" ? data.detail : `Could not save (HTTP ${r.status}).` };
+      }
+      return { ok: true, data };
+    } catch (_) {
+      return { ok: false, message: "Could not reach the server. Please try again." };
+    }
+  }
+
+  const KEY_KIND = { course: "course tool", admin: "admin tool" };
+  const date = t => new Date((t || 0) * 1000).toLocaleDateString();
+
+  function campusCard(c) {
+    const host = c.canvas_url ? escapeHtml(c.canvas_url.replace(/^https:\/\//, "")) : "No Canvas address";
+    const paused = c.status === "paused" ? '<span class="badge">Paused</span>' : "";
+    const spend = c.cap_usd
+      ? `${dollars(c.spend_month_cents)} of ${dollars(c.cap_usd * 100)} this month`
+      : `${dollars(c.spend_month_cents)} this month`;
+    const keys = c.keys.length
+      ? c.keys.map(k => `${escapeHtml(k.client_id)} (${escapeHtml(KEY_KIND[k.kind] || k.kind)})`).join(", ")
+      : "None registered yet";
+    const iris = c.home ? "The service's own (IRIS_API_BASE_URL)"
+      : c.iris_url ? `${escapeHtml(c.iris_url)}${c.iris_token ? ", with a token" : ", with no token"}` : "Shared";
+    const id = `campus-${escapeHtml(c.slug)}`;
+    const irisFields = c.home ? "" : `
+      <div><label for="${id}-iris">Iris address</label>
+        <input id="${id}-iris" name="iris_url" type="url" value="${escapeHtml(c.iris_url)}" autocomplete="off" spellcheck="false"
+               aria-describedby="${id}-iris-help">
+        <span class="help" id="${id}-iris-help">Blank: the shared Iris. A campus with an Iris of its own pays for its own conversions.</span></div>
+      <div><label for="${id}-token">Iris token</label>
+        <input id="${id}-token" name="iris_token" type="password" autocomplete="off" spellcheck="false" aria-describedby="${id}-token-help">
+        <span class="help" id="${id}-token-help">Its server.api_token. Blank keeps the one saved.</span></div>`;
+    return `<details class="campus card"><summary><span class="campus-title">${escapeHtml(c.name)}</span>` +
+      `<span class="muted">${host}${c.home ? ", the home campus" : ""}</span>${paused}<span class="campus-spend">${escapeHtml(spend)}</span></summary>` +
+      `<div class="campus-body"><dl class="facts">` +
+      `<div><dt>LTI keys</dt><dd>${keys}</dd></div>` +
+      `<div><dt>Canvas API key</dt><dd>${c.api_key ? `Set (client ID ${escapeHtml(c.api_client_id)})` : "Not set"}</dd></div>` +
+      `<div><dt>Iris</dt><dd>${iris}</dd></div>` +
+      (c.created_at ? `<div><dt>Joined</dt><dd>${escapeHtml(date(c.created_at))}</dd></div>` : "") +
+      `</dl><form class="campus-form" data-slug="${escapeHtml(c.slug)}" novalidate>
+      <div><label for="${id}-status">Status</label>
+        <select id="${id}-status" name="status">
+          <option value="active"${c.status === "paused" ? "" : " selected"}>Active</option>
+          <option value="paused"${c.status === "paused" ? " selected" : ""}>Paused</option>
+        </select></div>
+      <div><label for="${id}-cap">Monthly cap for the campus, in US dollars</label>
+        <input id="${id}-cap" name="cap_usd" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(c.cap_usd)}"
+               aria-describedby="${id}-cap-help">
+        <span class="help" id="${id}-cap-help">0 means no cap.</span></div>
+      <div><label for="${id}-origins">Other addresses of its Canvas</label>
+        <input id="${id}-origins" name="extra_origins" type="text" value="${escapeHtml((c.extra_origins || []).join(", "))}"
+               autocomplete="off" spellcheck="false" aria-describedby="${id}-origins-help">
+        <span class="help" id="${id}-origins-help">Its own domain, if people reach Canvas by one, such as https://canvas.school.edu. Separate with commas.</span></div>
+      ${irisFields}
+      <div><label for="${id}-note">Note</label>
+        <textarea id="${id}-note" name="note" rows="2">${escapeHtml(c.note || "")}</textarea></div>
+      <div class="actions"><button type="submit" class="btn">Save ${escapeHtml(c.name)}</button>
+        <p class="status-line" aria-live="polite"></p></div>
+    </form></div></details>`;
+  }
+
+  function paintCampuses(data) {
+    const open = new Set([...document.querySelectorAll("details.campus[open] form")].map(f => f.dataset.slug));
+    const list = document.getElementById("campuses");
+    list.innerHTML = (data.campuses || []).map(campusCard).join("");
+    for (const form of list.querySelectorAll("form")) {
+      if (open.has(form.dataset.slug)) form.closest("details").open = true;
+    }
+    document.getElementById("campuses-status").textContent = "";
+    const rows = (data.invites || []).map(i => {
+      const used = Object.keys(i.used || {}).length
+        ? `<br><span class="muted">Registered: ${Object.keys(i.used).map(k => escapeHtml(KEY_KIND[k] || k)).join(", ")}</span>` : "";
+      return `<tr><td data-label="Campus">${escapeHtml(i.name)}<br><span class="muted">${escapeHtml(i.canvas_url)}</span>${used}</td>` +
+        `<td data-label="Link to send"><input class="invite-link" type="text" readonly value="${escapeHtml(i.url)}" ` +
+        `aria-label="Invite link for ${escapeHtml(i.name)}"></td>` +
+        `<td data-label="Expires">${escapeHtml(date(i.expires_at))}</td>` +
+        `<td class="remove-cell"><button type="button" class="remove" data-revoke="${escapeHtml(i.token)}">Revoke` +
+        `<span class="visually-hidden"> the invite for ${escapeHtml(i.name)}</span></button></td></tr>`;
+    });
+    document.getElementById("invites").innerHTML = rows.join("");
+    document.getElementById("invites-card").hidden = rows.length === 0;
+    document.getElementById("no-invites").hidden = rows.length > 0;
+  }
+
+  async function loadCampuses() {
+    const status = document.getElementById("campuses-status");
+    try {
+      const r = await fetch("/canvas/admin/api/campuses", { credentials: "same-origin" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      paintCampuses(await r.json());
+    } catch (err) {
+      status.textContent = `Could not load the campuses (${err.message}).`;
+    }
+  }
+
+  document.getElementById("campuses").addEventListener("submit", async (ev) => {
+    const form = ev.target.closest("form.campus-form");
+    if (!form) return;
+    ev.preventDefault();
+    const status = form.querySelector(".status-line");
+    const btn = form.querySelector("button[type=submit]");
+    const body = {};
+    for (const el of form.elements) {
+      if (!el.name) continue;
+      if (el.name === "iris_token" && !el.value.trim()) continue;
+      body[el.name] = el.name === "cap_usd" ? Number(el.value || 0) : el.value.trim();
+    }
+    if (body.iris_url !== undefined && body.iris_token === undefined) {
+      // A new address with no token: the Iris needs none, or one is still to come.
+      body.iris_token = "";
+    }
+    btn.disabled = true;
+    status.className = "status-line";
+    status.textContent = "Saving…";
+    const result = await send(`/canvas/admin/api/campuses/${encodeURIComponent(form.dataset.slug)}`, "POST", body);
+    btn.disabled = false;
+    if (!result.ok) {
+      status.className = "status-line error";
+      status.textContent = result.message;
+      return;
+    }
+    paintCampuses(result.data);
+    const again = document.querySelector(`form.campus-form[data-slug="${CSS.escape(form.dataset.slug)}"] .status-line`);
+    if (again) { again.className = "status-line ok"; again.textContent = "Saved."; }
+  });
+
+  document.getElementById("invite").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const status = document.getElementById("invite-status");
+    const nameEl = document.getElementById("invite-name");
+    const canvasEl = document.getElementById("invite-canvas");
+    status.className = "status-line";
+    if (!nameEl.value.trim()) { status.className = "status-line error"; status.textContent = "Enter the campus's name."; nameEl.focus(); return; }
+    if (!/^https:\/\/[^\s/]+\/?$/.test(canvasEl.value.trim())) {
+      status.className = "status-line error";
+      status.textContent = "Enter the campus's Canvas address, such as https://school.instructure.com.";
+      canvasEl.focus();
+      return;
+    }
+    const btn = document.getElementById("invite-btn");
+    btn.disabled = true;
+    status.textContent = "Creating…";
+    const result = await send("/canvas/admin/api/campuses/invites", "POST", {
+      name: nameEl.value.trim(), canvas_url: canvasEl.value.trim(), slug: document.getElementById("invite-slug").value.trim(),
+    });
+    btn.disabled = false;
+    if (!result.ok) { status.className = "status-line error"; status.textContent = result.message; return; }
+    paintCampuses(result.data);
+    nameEl.value = ""; canvasEl.value = ""; document.getElementById("invite-slug").value = "";
+    status.className = "status-line ok";
+    status.textContent = "Created. Copy its link from the list and send it to the campus's Canvas administrator.";
+  });
+
+  document.getElementById("invites").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-revoke]");
+    if (!btn) return;
+    const status = document.getElementById("invite-status");
+    btn.disabled = true;
+    const result = await send(`/canvas/admin/api/campuses/invites?token=${encodeURIComponent(btn.dataset.revoke)}`, "DELETE");
+    status.className = result.ok ? "status-line ok" : "status-line error";
+    status.textContent = result.ok ? "Revoked. Its link no longer works." : result.message;
+    if (!result.ok) { btn.disabled = false; return; }
+    paintCampuses(result.data);
+    document.getElementById("invite-name").focus();
+  });
+
+  document.getElementById("invites").addEventListener("focusin", (ev) => {
+    if (ev.target.classList.contains("invite-link")) ev.target.select();
+  });
+
+  async function loadSettings() {
+    try {
+      const r = await fetch("/canvas/admin/api/settings", { credentials: "same-origin" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      paintSettings(await r.json());
+    } catch (err) {
+      document.getElementById("groups").innerHTML = `<p>Could not load the settings (${escapeHtml(err.message)}).</p>`;
+    }
+  }
+
+  function readForm() {
+    const changes = {};
+    for (const s of current) {
+      const el = document.getElementById(`s-${s.name}`);
+      if (!el) continue;
+      const value = s.kind === "bool" ? el.checked : s.kind === "int" ? Number(el.value) : el.value.trim();
+      if (value !== s.value) changes[s.name] = value;
+    }
+    return changes;
+  }
+
+  document.getElementById("groups").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-reset]");
+    if (!btn) return;
+    const s = current.find(x => x.name === btn.dataset.reset);
+    const el = document.getElementById(`s-${s.name}`);
+    if (s.kind === "bool") el.checked = !!s.environment; else el.value = s.environment ?? "";
+    el.focus();
+  });
+
+  document.getElementById("settings").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const status = document.getElementById("save-status");
+    const changes = readForm();
+    status.className = "";
+    if (!Object.keys(changes).length) { status.textContent = "Nothing has changed."; return; }
+    const btn = document.getElementById("save");
+    btn.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const r = await fetch("/canvas/admin/api/settings", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ settings: changes }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        status.className = "error";
+        status.textContent = typeof data.detail === "string" ? data.detail : `Could not save (HTTP ${r.status}).`;
+        btn.disabled = false;
+        return;
+      }
+      paintSettings(data);
+      status.className = "ok";
+      status.textContent = "Saved. The new settings are in effect.";
+    } catch (_) {
+      status.className = "error";
+      status.textContent = "Could not reach the server. Please try again.";
+      btn.disabled = false;
+    }
+  });
+
+  loadUsage();
+  loadSettings();
+  if (isOperator) {
+    document.getElementById("campuses-section").hidden = false;
+    loadCampuses();
+  }
+</script>
+</body>
+</html>

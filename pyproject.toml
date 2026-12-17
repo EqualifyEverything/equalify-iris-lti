@@ -1,0 +1,125 @@
+[project]
+name = "equalify-iris-canvas"
+version = "0.2.0"
+description = "Canvas LTI 1.3 tool that turns course PDFs into accessible Canvas pages and HTML files with Equalify Iris"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "Equalify Iris for Canvas contributors" }]
+dependencies = [
+    # Web app and settings
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",  # form posts (the disclaimer)
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.6.0",
+    # State and outbound HTTP
+    "redis>=5.0.0",
+    "httpx>=0.27.0",
+    # LTI 1.3 signatures, and encrypting tokens at rest
+    "jwcrypto>=1.5.0",
+    "cryptography>=42.0.0",
+    # Reading and cleaning Iris's HTML before it becomes a Canvas page
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+    "bleach[css]>=6.1.0",
+    "markdownify>=0.13",
+    # PDFs: page counts, splitting, the privacy check's text, joining tagged parts
+    "pymupdf>=1.24",
+    "pikepdf>=8.7",
+    # Formats built from the HTML: ePub, and a tagged PDF for edited documents
+    "ebooklib>=0.21",
+    "weasyprint>=62",
+    "matplotlib>=3.8",  # draws LaTeX math as SVG for that PDF
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-timeout>=2.4.0",
+    "respx>=0.21.1",
+    "fakeredis>=2.20.0",
+    "mypy>=1.5.0",
+    "ruff>=0.8.0",
+    "types-redis>=4.6.0",
+]
+
+[project.urls]
+"Equalify Iris" = "https://github.com/EqualifyEverything/equalify-iris"
+"Source" = "https://github.com/oshrizak/equalify-iris-canvas"
+"Issues" = "https://github.com/oshrizak/equalify-iris-canvas/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["connector"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short --strict-markers --maxfail=10"
+pythonpath = ["."]
+timeout = 5
+timeout_func_only = true
+markers = [
+    "unit: one module on its own, everything around it faked",
+    "integration: the real app with an in-memory Redis and faked Canvas and Iris",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["connector", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+# HTML and CSS kept as long single-line strings.
+"connector/api/_pii_approval_page.py" = ["E501"]
+"connector/canvas/alt_formats.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["connector"]
+explicit_package_bases = true
+disable_error_code = [
+    "type-arg",
+    "no-any-return",
+    "union-attr",
+    "arg-type",
+    "no-untyped-def",
+    "attr-defined",
+    "return-value",
+    "assignment",
+    "unused-ignore",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "jwcrypto.*",
+    "ebooklib.*",
+    "bleach.*",
+    "lxml.*",
+    "fitz",
+    "fitz.*",
+    "weasyprint",
+    "weasyprint.*",
+    "matplotlib",
+    "matplotlib.*",
+    "markdownify",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# From numpy 2.5 (installed on Python 3.12) numpy's stubs use Python 3.12
+# syntax, which mypy refuses while it checks for Python 3.11.
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true

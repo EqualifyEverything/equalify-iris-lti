@@ -1,0 +1,45 @@
+services:
+  connector:
+    build: .
+    image: equalify-iris-canvas:local
+    # Published on this machine only. Put a reverse proxy that terminates
+    # HTTPS in front of it (see docs/DEPLOY.md); it must pass
+    # X-Forwarded-Proto so the links the connector builds start with https.
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      # Iris on this machine's port 8080 unless .env says otherwise. In
+      # production, put Iris and the connector on one Docker network, publish
+      # no Iris port, and set IRIS_API_BASE_URL=http://<iris service>:8080.
+      IRIS_API_BASE_URL: ${IRIS_API_BASE_URL:-http://host.docker.internal:8080}
+    volumes:
+      - ./keys:/app/keys:ro
+      - connector-data:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # Everything the connector knows lives here: jobs, instructors' Canvas
+    # tokens, disclaimer acceptances and the audit log. The append-only file
+    # and snapshots keep it across restarts.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "900 1", "--save", "300 10"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis-data:
+  connector-data:

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  workflow_call:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.32"
+
+      - name: System libraries for WeasyPrint and Tesseract
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 tesseract-ocr tesseract-ocr-eng
+
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra dev --python 3.11
+
+      - name: Ruff
+        run: uv run --frozen ruff check connector scripts tests
+
+      - name: Mypy
+        run: uv run --frozen mypy connector
+
+      - name: Pytest
+        run: uv run --frozen pytest tests/
+
+      - name: Known vulnerabilities in dependencies
+        continue-on-error: true
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --format requirements-txt > audit-requirements.txt
+          uvx pip-audit --requirement audit-requirements.txt
