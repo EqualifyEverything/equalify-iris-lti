@@ -83,7 +83,7 @@ copies off the host, `scripts/backup-redis.sh` snapshots it into
 CLI. Run it from cron:
 
 ```
-0 */6 * * * cd /opt/equalify-iris-canvas && bash scripts/backup-redis.sh
+0 */6 * * * cd /opt/equalify-iris-lti && bash scripts/backup-redis.sh
 ```
 
 A backup is a Redis snapshot (an RDB file). Redis loads its append-only

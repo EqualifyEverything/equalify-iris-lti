@@ -76,8 +76,8 @@ You need Docker with Compose, a public HTTPS address for the connector, and
 admin rights in Canvas.
 
 ```bash
-git clone https://github.com/oshrizak/equalify-iris-canvas.git
-cd equalify-iris-canvas
+git clone https://github.com/EqualifyEverything/equalify-iris-lti.git
+cd equalify-iris-lti
 cp .env.example .env                 # set LTI_PUBLIC_URL; the public Iris is the default
 bash scripts/generate_lti_keys.sh    # then: sudo chown 10001:10001 keys/lti_private.pem
 docker compose run --rm connector python -m connector.tools.generate_keys

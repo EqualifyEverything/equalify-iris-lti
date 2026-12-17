@@ -47,8 +47,8 @@ dev = [
 
 [project.urls]
 "Equalify Iris" = "https://github.com/EqualifyEverything/equalify-iris"
-"Source" = "https://github.com/oshrizak/equalify-iris-canvas"
-"Issues" = "https://github.com/oshrizak/equalify-iris-canvas/issues"
+"Source" = "https://github.com/EqualifyEverything/equalify-iris-lti"
+"Issues" = "https://github.com/EqualifyEverything/equalify-iris-lti/issues"
 
 [build-system]
 requires = ["hatchling"]

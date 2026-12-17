@@ -48,6 +48,13 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   SC 1.4.11), and so is the alt text field's.
 - `uv.lock` takes soupsieve 4.1.5, which Beautiful Soup uses, for the fix to
   CVE-2026-126190. The connector uses no CSS selectors.
+- The code lives at
+  [EqualifyEverything/equalify-iris-lti](https://github.com/EqualifyEverything/equalify-iris-lti),
+  and the setup steps clone it from there.
+- Dependabot uses its default labels, which it creates itself, so a new
+  copy of the repository needs no labels set up first. Its pull request
+  titles read `build(deps): ...` and `ci(deps): ...`, and both workflows use
+  actions/checkout v7.
 - The public Iris at UIC is the default throughout. The connector uses it
   when `IRIS_API_BASE_URL` is not set (it used to try
   `http://localhost:8080`), the docs and the admin page offer an Iris of

@@ -17,8 +17,8 @@ You need:
 ## 1. Get the code
 
 ```bash
-git clone https://github.com/oshrizak/equalify-iris-canvas.git
-cd equalify-iris-canvas
+git clone https://github.com/EqualifyEverything/equalify-iris-lti.git
+cd equalify-iris-lti
 cp .env.example .env
 ```
 

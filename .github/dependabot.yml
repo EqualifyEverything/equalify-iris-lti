@@ -1,6 +1,8 @@
-# Dependency updates. Dependabot opens a pull request for each security
-# advisory as it appears, and weekly ones for routine version bumps (at
-# most five open at a time); CI runs the tests on each.
+# Dependency updates: weekly pull requests for routine version bumps (at
+# most five open at a time), with CI running the tests on each. Pull
+# requests for security advisories also need Dependabot alerts and security
+# updates turned on in the repository's settings. Dependabot labels its pull
+# requests "dependencies" plus the ecosystem, and creates those labels itself.
 
 version: 2
 updates:
@@ -13,11 +15,8 @@ updates:
       time: "09:00"
       timezone: America/Los_Angeles
     open-pull-requests-limit: 5
-    labels:
-      - dependencies
-      - python
     commit-message:
-      prefix: deps
+      prefix: build
       include: scope
     # Routine patch and minor bumps come grouped, one pull request each
     # per week. Security updates always get their own, right away.
@@ -38,11 +37,8 @@ updates:
       time: "09:00"
       timezone: America/Los_Angeles
     open-pull-requests-limit: 3
-    labels:
-      - dependencies
-      - ci
     commit-message:
-      prefix: ci(deps)
+      prefix: ci
       include: scope
 
   # Keep the Python base image on 3.11 while allowing updates within that
@@ -59,9 +55,6 @@ updates:
       time: "09:00"
       timezone: America/Los_Angeles
     open-pull-requests-limit: 2
-    labels:
-      - dependencies
-      - docker
     commit-message:
-      prefix: docker(deps)
+      prefix: build
       include: scope
