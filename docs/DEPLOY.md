@@ -24,6 +24,11 @@ cp .env.example .env
 
 `.env` holds every setting, and its comments say what each one does.
 
+The `umich-main` branch publishes its container to GHCR with the tag
+`umich-latest`. Manual releases from its Docker workflow use tags such as
+`umich-2026.1.0`, separate from the main branch's image tags. Select
+`umich-main` when running that workflow manually.
+
 ## 2. Choose your Iris
 
 Section 1 of `.env` sets which Iris converts the documents.
