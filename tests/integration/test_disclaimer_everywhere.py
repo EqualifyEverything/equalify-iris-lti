@@ -21,7 +21,6 @@ import httpx
 import pytest
 import respx
 from connector.api.canvas_panorama import _csrf_token_for
-from connector.canvas import iris_client
 from connector.canvas.consent_gate import course_owner_consents
 from connector.canvas.state import (
     CanvasJob,
@@ -32,6 +31,7 @@ from connector.canvas.state import (
     put_job,
     start_uploads_since,
 )
+from connector.conversion.iris.service import IrisService
 from connector.lti.platform_store import claim_course_owner_if_unset, mark_course_seen
 from connector.lti.roles import is_staff, is_teacher
 from connector.lti.routes import SESSION_COOKIE
@@ -233,7 +233,7 @@ async def test_a_course_reached_through_canvas_with_no_owner_waits(redis):
     assert await course_owner_consents(redis, COURSE) == (True, None)
 
     fake = FakeCanvas(course_files={"new": ("Week 1.pdf", _pdf(2), time.time() + 60)})
-    await _scan_course(redis, fake, iris_client.IrisClient(), COURSE, platform_id="p1")
+    await _scan_course(redis, fake, IrisService(), COURSE, platform_id="p1")
     assert fake.calls == []
 
 
@@ -251,12 +251,12 @@ async def test_new_uploads_wait_for_the_owners_acceptance(redis):
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_n", "status": "queued", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE, platform_id="p1")
+        await _scan_course(redis, fake, IrisService(), COURSE, platform_id="p1")
         assert fake.calls == [] and upload.call_count == 0
         assert not await already_processed(redis, COURSE, "new")
 
         await accept_disclaimer(redis, "owner-1", course_id=COURSE)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE, platform_id="p1")
+        await _scan_course(redis, fake, IrisService(), COURSE, platform_id="p1")
     assert upload.call_count == 1
     assert await already_processed(redis, COURSE, "new")
 
@@ -280,10 +280,10 @@ async def test_the_rest_of_a_document_goes_to_iris_only_while_the_owner_has_acce
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_b", "status": "queued", "image_count": 15}))
-        await _upload_pending(redis, iris_client.IrisClient(), canvas, job)
+        await _upload_pending(redis, IrisService(), canvas, job)
         assert upload.call_count == 0
         await accept_disclaimer(redis, "owner-1", course_id=COURSE)
-        await _upload_pending(redis, iris_client.IrisClient(), canvas, job)
+        await _upload_pending(redis, IrisService(), canvas, job)
     assert upload.call_count == 1
 
 

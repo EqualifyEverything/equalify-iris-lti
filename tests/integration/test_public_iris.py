@@ -6,9 +6,9 @@ import logging
 import time
 
 import pytest
-from connector.canvas.iris_client import normalize_base_url, uses_public_iris
 from connector.canvas.state import ConsentRecord, consent_version, needs_consent
 from connector.config import PUBLIC_IRIS_URL, Settings, settings
+from connector.conversion.iris.client import normalize_base_url, uses_public_iris
 from connector.lti.routes import SESSION_COOKIE
 from connector.lti.session import SessionPayload, new_session_id, put_session
 

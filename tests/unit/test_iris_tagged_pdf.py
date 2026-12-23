@@ -9,11 +9,13 @@ import time
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client, iris_tagged_pdf, tagged_pdf_store
-from connector.canvas.iris_client import IrisClient
+from connector.canvas import tagged_pdf_store
 from connector.canvas.iris_tagged_pdf import TaggedPdfUnavailable
 from connector.canvas.iris_tagged_pdf import iris_tagged_pdf as make
 from connector.canvas.state import CanvasJob, forget_job_files
+from connector.conversion.iris import client as iris_client
+from connector.conversion.iris import service as iris_service
+from connector.conversion.iris.client import IrisClient
 
 from tests.tagged_pdf_fixtures import check_structure, tagged_pdf
 
@@ -28,7 +30,7 @@ def _iris(monkeypatch):
     monkeypatch.setattr(settings, "iris_api_token", None)
     monkeypatch.setattr(iris_client, "_RETRY_BASE_DELAY", 0.0)
     monkeypatch.setattr(iris_client, "_limits_cache", {})
-    monkeypatch.setattr(iris_tagged_pdf, "_BUSY_WAIT_CAP_SECONDS", 0.0)
+    monkeypatch.setattr(iris_service, "_BUSY_WAIT_CAP_SECONDS", 0.0)
 
 
 def _job(parts: int = 1, **kw) -> CanvasJob:

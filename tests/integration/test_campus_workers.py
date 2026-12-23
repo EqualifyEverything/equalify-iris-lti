@@ -12,8 +12,9 @@ import pytest_asyncio
 from connector.campus.model import Campus
 from connector.campus.scope import current, using
 from connector.campus.store import put_campus
-from connector.canvas.iris_client import IrisClient
 from connector.config import settings
+from connector.conversion import get_conversion_service
+from connector.conversion.iris.service import IrisService
 from connector.lti.session import SessionPayload, put_session
 from connector.workers import bridge_worker, canvas_watcher
 
@@ -39,7 +40,7 @@ async def _one_pass(module, start: str, patched: str, redis, monkeypatch) -> lis
     stop = asyncio.Event()
 
     async def record(redis, arg):
-        iris = arg if isinstance(arg, IrisClient) else IrisClient()
+        iris = arg if isinstance(arg, IrisService) else get_conversion_service()
         seen.append((current().slug, iris.base_url))
         if len(seen) == 2:
             stop.set()

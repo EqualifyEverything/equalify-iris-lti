@@ -24,7 +24,6 @@ import fitz
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
 from connector.canvas.iris_jobs import BACKOFF_KEY
 from connector.canvas.state import (
     get_iris_body,
@@ -33,6 +32,7 @@ from connector.canvas.state import (
     put_iris_body,
     put_job,
 )
+from connector.conversion.iris.service import IrisService
 
 from tests.integration.iris_fakes import (
     COURSE,
@@ -64,7 +64,7 @@ async def test_watcher_turns_a_long_pdf_into_one_job_of_two_sessions(redis):
             httpx.Response(201, json={"session_id": "ses_a", "status": "running", "image_count": 15}),
             httpx.Response(201, json={"session_id": "ses_b", "status": "queued", "image_count": 15}),
         ])
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     assert upload.call_count == 2
     job_id = await get_job_for_hash(redis, COURSE, hashlib.sha256(pdf).hexdigest())
@@ -90,7 +90,7 @@ async def test_watcher_records_why_a_file_cannot_be_converted(redis):
     with respx.mock(assert_all_called=False) as router:
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 0
     jobs = [await get_job(redis, k.decode().rsplit(":", 1)[-1]) for k in await redis.keys("*canvas:job:*")]
     assert len(jobs) == 1 and jobs[0].status == "failed"
@@ -107,7 +107,7 @@ async def test_watcher_leaves_files_alone_while_iris_is_throttling(redis):
     fake = FakeCanvas({"f3": ("a.pdf", _pdf(2))})
     with respx.mock(assert_all_called=False) as router:
         _mock_limits(router)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert not await redis.keys("*canvas:job:*")
     assert not await already_processed(redis, COURSE, "f3")  # picked up on a later tick
 
@@ -148,12 +148,12 @@ async def test_bridge_polls_completes_lifts_figures_and_writes_the_page(redis, c
                 "by_agent": {"page": {"models": ["us.anthropic.claude-sonnet-4-6"]}},
             }))
 
-        await _tick(redis, iris_client.IrisClient())  # part b still running
+        await _tick(redis, IrisService())  # part b still running
         job = await get_job(redis, "job-iris-1")
         assert job.status == "processing" and not job.completed_at
         assert await has_recent_iris_activity(redis, "job-iris-1")
 
-        await _tick(redis, iris_client.IrisClient())  # both ready
+        await _tick(redis, IrisService())  # both ready
         assert sessions_a.call_count >= 2
 
     job = await get_job(redis, "job-iris-1")
@@ -192,7 +192,7 @@ async def test_bridge_fails_the_job_when_a_part_fails(redis, canvas):
             "session_id": "ses_b", "status": "failed",
             "error": "bedrock: response hit the 32000-token output ceiling",
         }))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed"
     assert "pages 16-30" in job.error and "output ceiling" in job.error
@@ -219,16 +219,16 @@ async def test_bridge_retries_pending_uploads_and_honors_429(redis, canvas):
                            json={"error": {"code": "rate_limited", "message": "Too many requests"}}),
             httpx.Response(201, json={"session_id": "ses_b2", "status": "queued"}),
         ])
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
         job = await get_job(redis, "job-iris-1")
         assert job.iris_parts[1]["session_id"] is None and job.status == "processing"
         assert 0 < await redis.ttl(BACKOFF_KEY.format()) <= 30
 
-        await _tick(redis, iris_client.IrisClient())  # still backing off
+        await _tick(redis, IrisService())  # still backing off
         assert upload.call_count == 1
 
         await redis.delete(BACKOFF_KEY.format())
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
         assert upload.call_count == 2
     job = await get_job(redis, "job-iris-1")
     assert job.iris_parts[1]["session_id"] == "ses_b2"
@@ -249,7 +249,7 @@ async def test_a_file_that_changed_mid_conversion_starts_over(redis, canvas):
     await mark_processed(redis, COURSE, "f1")
     with respx.mock(assert_all_called=False) as router:
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     assert upload.call_count == 0
     assert await get_job(redis, "job-iris-1") is None
     assert not await already_processed(redis, COURSE, "f1")
@@ -266,7 +266,7 @@ async def test_a_file_deleted_while_parts_wait_is_purged(redis, canvas):
     canvas.files.pop("f1", None)  # gone from Canvas: downloads answer 404
     with respx.mock(assert_all_called=False) as router:
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     assert upload.call_count == 0
     assert await get_job(redis, "job-iris-1") is None
 
@@ -424,7 +424,7 @@ async def test_a_stalled_job_resumes_when_iris_answers_again(redis, canvas):
         for sid in ("ses_a", "ses_b"):
             router.get(f"{IRIS}/v1/sessions/{sid}").mock(
                 return_value=httpx.Response(200, json={"session_id": sid, "status": "running"}))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     job = await get_job(redis, "job-iris-1")
     assert job.status == "processing" and job.error is None and job.iris_stalled_at is None
 
@@ -437,5 +437,5 @@ async def test_a_failure_iris_reported_is_not_polled_again(redis, canvas):
     canvas.files["f1"] = ("Week 3 reading.pdf", _pdf(30))
     await put_job(redis, _job(status="failed", error="Iris could not convert this document"))
     with respx.mock(assert_all_called=True):  # no Iris calls at all
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     assert (await get_job(redis, "job-iris-1")).status == "failed"

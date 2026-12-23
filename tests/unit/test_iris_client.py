@@ -11,8 +11,8 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
-from connector.canvas.iris_client import (
+from connector.conversion.iris import client as iris_client
+from connector.conversion.iris.client import (
     IrisApiError,
     IrisClient,
     IrisLimits,
