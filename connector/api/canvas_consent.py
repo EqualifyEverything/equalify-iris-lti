@@ -49,8 +49,8 @@ def _where_documents_go() -> str:
     """The disclaimer's sentence about where documents are sent: the public
     Iris, the shared one the home campus runs, or the campus's own."""
     from ..campus.scope import current
-    from ..canvas.iris_client import uses_public_iris
     from ..config import settings
+    from ..conversion.iris.client import uses_public_iris
     from ..lti.html import esc
 
     if uses_public_iris():

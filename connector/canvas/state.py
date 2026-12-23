@@ -693,7 +693,7 @@ def consent_version() -> str:
     """The version of the disclaimer people accept here. Where documents go is
     part of it: the public Iris, the shared Iris another campus runs, or the
     campus's own. Moving from one to another asks everyone again."""
-    from .iris_client import uses_public_iris
+    from ..conversion.iris.client import uses_public_iris
 
     if uses_public_iris():
         return f"{CURRENT_CONSENT_VERSION}-public"

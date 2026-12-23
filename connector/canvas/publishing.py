@@ -373,10 +373,10 @@ def _close_iris_sessions_later(redis: Redis, job: CanvasJob) -> None:
     async def close() -> None:
         if await get_edited_html(redis, job.reflow_job_id):
             return
-        from .iris_client import IrisClient
+        from ..conversion import get_conversion_service
         from .iris_jobs import close_sessions
 
-        await close_sessions(IrisClient(), job)
+        await close_sessions(get_conversion_service(), job)
 
     task = asyncio.create_task(close())
     _background_tasks.add(task)

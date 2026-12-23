@@ -76,8 +76,8 @@ def _check_secrets() -> None:
 
     # Iris has no user accounts: an Iris that answers without a token lets
     # anyone who reaches it read every document the connector sent it.
-    from connector.canvas.iris_client import uses_public_iris
     from connector.config import PUBLIC_IRIS_URL
+    from connector.conversion.iris.client import uses_public_iris
 
     if uses_public_iris():
         logger.info(
@@ -98,56 +98,63 @@ def _check_secrets() -> None:
         )
 
 
-async def _audit_iris() -> None:
+async def _audit_conversion_service() -> None:
     """One look at Iris at startup: reachable, and taking our token.
 
     Only logged: Iris may start after the connector, and the bridge retries
     on its own. An Iris of your own that anyone can read without a token, or
     one that refuses the token, is logged as critical.
     """
-    from connector.canvas.iris_client import IrisApiError, IrisClient, uses_public_iris
+    from connector.conversion import ConversionError, get_conversion_service
 
-    iris = IrisClient()
-    try:
-        health = await iris.health()
-    except IrisApiError as exc:
+    service = get_conversion_service()
+    name = service.display_name
+    health = await service.health()
+    if not health.reachable:
         logger.warning(
-            "Iris not reachable at %s (%s). Conversions wait until it is.",
-            iris.base_url, exc,
+            "%s not reachable at %s (%s). Conversions wait until it is.",
+            name, service.base_url, "; ".join(health.reasons),
         )
         return
+    if not health.ready:
+        logger.warning(
+            "%s at %s is not ready (%s). Conversions wait until it is.",
+            name, service.base_url, "; ".join(health.reasons),
+        )
     try:
-        open_deployment = await iris.is_open()
-    except IrisApiError as exc:
-        logger.warning("Iris gate probe failed: %s", exc)
+        open_deployment = await service.allows_anonymous()
+    except ConversionError as exc:
+        logger.warning("%s gate probe failed: %s", name, exc)
         open_deployment = False
-    if open_deployment and not uses_public_iris():
+    if open_deployment and not service.is_public:
         logger.critical(
-            "Iris at %s answers without a token. Anyone who can reach it can "
-            "list and read every converted course document. Set "
-            "server.api_token in Iris (and IRIS_API_TOKEN here), and keep Iris "
-            "off the public internet.", iris.base_url,
+            "%s at %s answers without a token. Anyone who can reach it can "
+            "list and read every converted course document. Set a token there "
+            "and here (%s), and keep it off the public internet.",
+            name, service.base_url, service.credentials_hint.rstrip("."),
         )
     else:
         try:
-            await iris.me()
-        except IrisApiError as exc:
-            if exc.status_code == 401:
+            await service.check_credentials()
+        except ConversionError as exc:
+            if exc.is_auth_failure:
                 logger.critical(
-                    "Iris rejects IRIS_API_TOKEN (401). Every upload will fail "
-                    "until it matches Iris's server.api_token."
+                    "%s rejects our token (%s). Every upload will fail until this is fixed: %s",
+                    name, exc.status_code, service.credentials_hint,
                 )
             else:
-                logger.warning("Iris credential check failed: %s", exc)
+                logger.warning("%s credential check failed: %s", name, exc)
+    pages: int | str | None = None
+    tagged = False
     try:
-        limits = await iris.limits()
-        pages = limits.max_pages
-    except IrisApiError:
-        pages = None
+        capabilities = await service.capabilities()
+        pages = capabilities.max_pages or "no limit"
+        tagged = capabilities.tagged_pdf
+    except ConversionError:
+        pass
     logger.info(
-        "Iris %s at %s (pages per session: %s, tagged PDF: %s)",
-        health.get("version", "?"), iris.base_url, pages,
-        "yes" if (pages is not None and limits.tagged_pdf) else "no",
+        "%s %s at %s (pages per session: %s, tagged PDF: %s)",
+        name, health.version or "?", service.base_url, pages, "yes" if tagged else "no",
     )
 
 
@@ -166,9 +173,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _check_secrets()
     if settings.lti_enabled:
         try:
-            await asyncio.wait_for(_audit_iris(), timeout=15)
+            await asyncio.wait_for(_audit_conversion_service(), timeout=15)
         except Exception:  # an audit must never block boot
-            logger.warning("Iris startup check did not complete", exc_info=True)
+            logger.warning("Conversion service startup check did not complete", exc_info=True)
 
     # The workers share the request handlers' Redis connection pool.
     import redis.asyncio as redis_module
