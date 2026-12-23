@@ -32,7 +32,6 @@ from ..campus.store import list_campuses
 from ..canvas.client import CanvasClient
 from ..canvas.consent_gate import course_owner_consents
 from ..canvas.errors import CanvasApiError
-from ..canvas.iris_client import IrisClient
 from ..canvas.iris_documents import DocumentPrepError
 from ..canvas.iris_jobs import (
     RETRY_HINT,
@@ -68,6 +67,7 @@ from ..canvas.state import (
 from ..canvas.tenant import ck
 from ..canvas.user_oauth import get_user_token
 from ..config import settings
+from ..conversion import ConversionService, get_conversion_service
 from ..lti.platform import PlatformInstall
 from ..lti.platform_store import (
     get_course_owner,
@@ -238,9 +238,9 @@ async def start_canvas_watcher(
 async def _campus_pass(redis: Redis, tick: int) -> None:
     """One pass over the current campus: scan its courses with its Iris, and
     every few passes its upkeep."""
-    # One Iris client for the campus's courses: Iris has no per-tenant
-    # identity, so the connector is a single caller from Iris's point of view.
-    iris = IrisClient()
+    # One for all the campus's courses: the connector is a single caller from
+    # the conversion service's point of view.
+    service = get_conversion_service()
 
     # Maintenance scans every job, so it runs every few ticks: the stale-job
     # sweep often, the retention purge every few hours.
@@ -268,7 +268,7 @@ async def _campus_pass(redis: Redis, tick: int) -> None:
             continue
         try:
             await _scan_course(
-                redis, canvas, iris, course_id,
+                redis, canvas, service, course_id,
                 platform_id=getattr(platform, "platform_id", None),
             )
         except CanvasApiError as exc:
@@ -591,7 +591,7 @@ async def _resolve_refs(canvas: CanvasClient, refs: set[str]) -> dict[str, dict[
 async def _scan_course(
     redis: Redis,
     canvas: CanvasClient,
-    iris: IrisClient,
+    service: ConversionService,
     course_id: str,
     *,
     platform_id: str | None = None,
@@ -758,7 +758,7 @@ async def _scan_course(
                 await mark_processed(redis, course_id, file_id)
                 continue
 
-        max_pages = await max_pages_per_session(iris)
+        max_pages = await max_pages_per_session(service)
         job = new_job(
             course_id=course_id, file_id=file_id, filename=filename,
             uploader=uploader, platform_id=platform_id,
@@ -786,7 +786,7 @@ async def _scan_course(
             )
             if await acquire_upload_lock(redis, job.reflow_job_id):
                 try:
-                    await upload_pending_parts(redis, iris, job, prepared.pdf_bytes)
+                    await upload_pending_parts(redis, service, job, prepared.pdf_bytes)
                 except Exception:  # the bridge retries pending parts
                     logger.exception("Iris upload failed for %s/%s", course_id, file_id)
                 finally:
