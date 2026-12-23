@@ -11,7 +11,6 @@ import fitz
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
 from connector.canvas.state import (
     CanvasJob,
     get_job,
@@ -19,6 +18,7 @@ from connector.canvas.state import (
     list_approval_events,
     put_job,
 )
+from connector.conversion.iris.service import IrisService
 
 from tests.integration.iris_fakes import COURSE, IRIS, FakeCanvas, _mock_limits, _pdf, _run
 
@@ -72,7 +72,7 @@ async def test_a_document_with_personal_information_is_held_and_nothing_is_sent(
     with respx.mock(assert_all_called=False) as router:
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 0
     job = await get_job(redis, await get_job_for_hash(redis, COURSE, hashlib.sha256(pdf).hexdigest()))
     assert job.status == "awaiting_approval"
@@ -91,7 +91,7 @@ async def test_a_clean_document_goes_to_iris(redis):
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_a", "status": "running", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 1
 
 
@@ -107,7 +107,7 @@ async def test_the_check_can_be_turned_off(redis, monkeypatch):
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_a", "status": "running", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 1
 
 
@@ -125,11 +125,11 @@ async def test_the_bridge_leaves_a_held_document_alone_and_sends_it_once_approve
             201, json={"session_id": "ses_a", "status": "running", "image_count": 2}))
         router.get(f"{IRIS}/v1/sessions/ses_a").mock(return_value=httpx.Response(
             200, json={"session_id": "ses_a", "status": "running"}))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
         assert upload.call_count == 0
         assert await decide_privacy(redis, await get_job(redis, "job-held"),
                                     approved=True, user_id="instructor-1") == "approved"
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     assert upload.call_count == 1
     job = await get_job(redis, "job-held")
     assert job.status == "processing" and job.iris_parts[0]["session_id"] == "ses_a"

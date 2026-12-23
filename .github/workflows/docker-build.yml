@@ -57,7 +57,7 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "A newer main commit exists; publishing the SHA tag only."
+            echo "A newer main commit exists; skipping this build."
           fi
 
       - name: Image metadata
@@ -66,8 +66,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=sha,format=long
-            type=raw,value=latest,enable=${{ steps.latest.outputs.publish == 'true' }}
+            type=raw,value=latest,enable=${{ github.event_name != 'workflow_dispatch' }}
             type=raw,value=${{ steps.version.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
 
       - uses: docker/setup-buildx-action@v4
@@ -81,6 +80,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build image
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.latest.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .

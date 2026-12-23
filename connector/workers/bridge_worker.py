@@ -23,7 +23,6 @@ from ..campus.store import list_campuses
 from ..canvas.client import CanvasClient
 from ..canvas.content import ContentUnavailableError, load_rendered
 from ..canvas.errors import CanvasApiError
-from ..canvas.iris_client import IrisApiError, IrisClient
 from ..canvas.iris_documents import DocumentPrepError
 from ..canvas.iris_jobs import (
     acquire_upload_lock,
@@ -59,6 +58,7 @@ from ..canvas.state import (
 )
 from ..canvas.tenant import ck
 from ..config import settings
+from ..conversion import ConversionError, ConversionService, get_conversion_service
 from ..lti.platform_store import (
     get_course_owner,
     get_platform,
@@ -160,7 +160,7 @@ async def start_bridge(
         for campus in campuses:
             try:
                 async with using(redis, campus):
-                    await _tick(redis, IrisClient())
+                    await _tick(redis, get_conversion_service())
             except Exception:
                 logger.exception("Bridge tick failed for campus %s", campus.slug)
 
@@ -181,7 +181,7 @@ _BRIDGE_POLLABLE: set[str] = {"processing", "awaiting_review", "failed", "page_f
 _DRIVE_JOB_TIMEOUT_S = 180
 
 
-async def _tick(redis: Redis, iris: IrisClient) -> None:
+async def _tick(redis: Redis, service: ConversionService) -> None:
     """One pass over every unsettled job."""
     cursor = 0
     while True:
@@ -217,7 +217,7 @@ async def _tick(redis: Redis, iris: IrisClient) -> None:
                 job.status == "processing" or (job.status == "failed" and job.iris_stalled_at)
             ):
                 try:
-                    await _upload_pending(redis, iris, job_canvas, job)
+                    await _upload_pending(redis, service, job_canvas, job)
                 except Exception:
                     logger.exception("Bridge: upload retry failed for %s", job.reflow_job_id)
                     continue
@@ -226,7 +226,7 @@ async def _tick(redis: Redis, iris: IrisClient) -> None:
                     continue
             try:
                 await asyncio.wait_for(
-                    _drive_iris_job(redis, iris, job_canvas, job), timeout=_DRIVE_JOB_TIMEOUT_S,
+                    _drive_iris_job(redis, service, job_canvas, job), timeout=_DRIVE_JOB_TIMEOUT_S,
                 )
             except TimeoutError:
                 logger.warning(
@@ -335,7 +335,7 @@ async def _write_canvas_page(
 
 
 async def _upload_pending(
-    redis: Redis, iris: IrisClient, canvas: CanvasClient, job: CanvasJob,
+    redis: Redis, service: ConversionService, canvas: CanvasClient, job: CanvasJob,
 ) -> None:
     """Upload the parts of ``job`` Iris could not take when it was created.
 
@@ -407,7 +407,7 @@ async def _upload_pending(
             return sum(1 for p in job.iris_parts or [] if p.get("session_id"))
 
         before = uploaded()
-        await upload_pending_parts(redis, iris, job, prepared.pdf_bytes)
+        await upload_pending_parts(redis, service, job, prepared.pdf_bytes)
         if stalled and job.status == "failed" and job.iris_stalled_at and uploaded() > before:
             # Iris is back and took a part: the sweeper's verdict was wrong.
             job.status = "processing"
@@ -430,7 +430,7 @@ async def _file_is_gone(canvas: CanvasClient, file_id: str) -> bool:
 
 async def _drive_iris_job(
     redis: Redis,
-    iris: IrisClient,
+    service: ConversionService,
     canvas: CanvasClient,
     job: CanvasJob,
 ) -> None:
@@ -474,8 +474,8 @@ async def _drive_iris_job(
         if not job.iris_parts or pending_parts(job) or await upload_locked(redis, job.reflow_job_id):
             return
         try:
-            state = await poll_parts(redis, iris, job)
-        except IrisApiError as exc:
+            state = await poll_parts(redis, service, job)
+        except ConversionError as exc:
             logger.warning("Bridge: could not poll Iris for %s: %s", job.reflow_job_id, exc)
             return
         if state.failed:
@@ -498,7 +498,7 @@ async def _drive_iris_job(
             await put_job(redis, job)
         if not state.finished:
             return
-        if not await complete_job(redis, iris, job):
+        if not await complete_job(redis, service, job):
             return
 
     if job.status not in ("processing", "failed", "page_failed", "awaiting_review"):

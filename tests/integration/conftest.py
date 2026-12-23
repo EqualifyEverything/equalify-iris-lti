@@ -23,7 +23,7 @@ from collections.abc import AsyncIterator, Iterator
 import fakeredis.aioredis
 import pytest
 import pytest_asyncio
-from connector.canvas import iris_client
+from connector.conversion.iris import client as iris_client
 from connector.dependencies import get_redis_client
 from connector.lti.session import SessionPayload, new_session_id, put_session
 from starlette.testclient import TestClient

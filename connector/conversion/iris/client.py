@@ -4,6 +4,10 @@ Iris (https://github.com/EqualifyEverything/equalify-iris) turns the pages of
 a PDF into one accessible HTML document. The connector is a client of its
 ``/v1`` API and imports nothing from it.
 
+This is the HTTP layer only: one method per endpoint, with Iris's answers as
+it sends them. The rest of the connector uses Iris through
+:class:`connector.conversion.iris.service.IrisService`.
+
 Endpoints consumed:
 
   * ``GET  /v1/health``                  liveness + build version
@@ -48,7 +52,8 @@ from typing import Any
 
 import httpx
 
-from ..config import PUBLIC_IRIS_URL, settings
+from ...config import PUBLIC_IRIS_URL, settings
+from ..base import ConversionError
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +63,6 @@ STATUS_RUNNING = "running"
 STATUS_READY = "ready_for_review"
 STATUS_CLOSED = "closed"
 STATUS_FAILED = "failed"
-IN_FLIGHT_STATUSES = frozenset({STATUS_QUEUED, STATUS_RUNNING})
-FINISHED_STATUSES = frozenset({STATUS_READY, STATUS_CLOSED})
 
 # Iris's documented page cap per session (util/pdf.ts MAX_PDF_PAGES). Used
 # only when GET /v1/limits cannot be read.
@@ -83,40 +86,14 @@ _LIMITS_TTL_SECONDS = 600.0
 _limits_cache: dict[str, tuple[float, IrisLimits]] = {}
 
 
-class IrisApiError(Exception):
-    """An Iris call that did not succeed.
+class IrisApiError(ConversionError):
+    """An Iris call that did not succeed, with Iris's own error ``code``."""
 
-    ``status_code`` is the HTTP status (``None`` for a transport failure),
-    ``code`` Iris's machine-readable error code when it sent one, and
-    ``retry_after`` the seconds Iris asked us to wait (429/503).
-    ``may_have_reached`` is set on a failed POST whose request may have
-    arrived in full anyway (the answer timed out or was cut off, or a
-    gateway gave up waiting): Iris may have created the session regardless.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        status_code: int | None = None,
-        code: str | None = None,
-        retry_after: float | None = None,
-        details: dict[str, Any] | None = None,
-        may_have_reached: bool = False,
-    ) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status_code = status_code
-        self.code = code
-        self.retry_after = retry_after
-        self.details = details or {}
-        self.may_have_reached = may_have_reached
-
-    def __str__(self) -> str:
-        bits = [self.message]
-        if self.status_code is not None:
-            bits.append(f"(HTTP {self.status_code}{', ' + self.code if self.code else ''})")
-        return " ".join(bits)
+    @property
+    def is_lost(self) -> bool:
+        return (self.status_code == 404 and self.code == "session_not_found") or (
+            self.status_code == 410 and self.code == "session_expired"
+        )
 
 
 @dataclass(frozen=True)
@@ -138,7 +115,7 @@ class IrisLimits:
 
 
 @dataclass(frozen=True)
-class TaggedPdf:
+class IrisTaggedPdf:
     """``POST /v1/sessions/{id}/pdf``: the session's source PDF, tagged.
 
     ``report`` is the tagger's report (per-page notes and ``warnings``,
@@ -170,7 +147,7 @@ def normalize_base_url(raw: str | None) -> str:
 
 def _campus_iris() -> tuple[str, str] | None:
     """The current campus's own Iris, as (base URL, token), or None."""
-    from ..campus.scope import current_or_none
+    from ...campus.scope import current_or_none
 
     campus = current_or_none()
     return campus.iris() if campus is not None else None
@@ -398,7 +375,7 @@ class IrisClient:
         """
         return (await self._post(f"/sessions/{session_id}/close", f"close ({session_id})")).json()
 
-    async def tagged_pdf(self, session_id: str) -> TaggedPdf:
+    async def tagged_pdf(self, session_id: str) -> IrisTaggedPdf:
         """The session's own PDF, tagged from its HTML (``POST .../pdf``).
 
         Only a session made from one PDF has one (``409 no_source_pdf``
@@ -428,7 +405,7 @@ class IrisClient:
                 status_code=resp.status_code,
             )
         report = payload.get("report")
-        return TaggedPdf(
+        return IrisTaggedPdf(
             filename=str(payload.get("filename") or ""),
             pdf=data,
             report=report if isinstance(report, dict) else {},

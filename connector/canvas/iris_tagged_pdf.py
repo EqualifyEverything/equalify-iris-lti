@@ -34,18 +34,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..config import settings
+from ..conversion import (
+    ConversionError,
+    ConversionService,
+    ConversionStatus,
+    TaggedPdfUnavailable,
+    get_conversion_service,
+)
 from . import tagged_pdf_store as store
 from .content import title_for
-from .iris_client import FINISHED_STATUSES, IrisApiError, IrisClient, TaggedPdf
 from .pdf_merge import PdfMergeError, merge_tagged_pdfs
 from .state import CanvasJob
 
 logger = logging.getLogger(__name__)
-
-# How often to ask again when Iris answers "busy" (it tags two PDFs at a
-# time) or asks us to slow down, and the longest single wait.
-_BUSY_ATTEMPTS = 4
-_BUSY_WAIT_CAP_SECONDS = 15.0
 
 # One Iris run per document at a time: a class opening the same reading at
 # once shares one run instead of queueing a dozen at Iris.
@@ -67,14 +68,6 @@ def _warm_slot() -> asyncio.Semaphore:
     return slot
 
 
-class TaggedPdfUnavailable(Exception):  # noqa: N818 - a reason, not a failure
-    """Iris cannot give this job a tagged PDF; ``reason`` says why."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-
-
 @dataclass(frozen=True)
 class IrisPdf:
     pdf: bytes
@@ -92,14 +85,14 @@ def download_name(job: CanvasJob) -> str:
     return f"{stem or 'document'}_tagged.pdf"
 
 
-def _finished_parts(job: CanvasJob) -> list[dict[str, Any]]:
+def _finished_parts(service: ConversionService, job: CanvasJob) -> list[dict[str, Any]]:
     parts = [p for p in (job.iris_parts or []) if isinstance(p, dict)]
     if not parts:
         raise TaggedPdfUnavailable("the job has no Iris sessions")
     for part in parts:
         if not part.get("session_id"):
             raise TaggedPdfUnavailable("a part was never uploaded to Iris")
-        if part.get("status") not in FINISHED_STATUSES:
+        if service.normalize_status(part.get("status")) is not ConversionStatus.READY:
             raise TaggedPdfUnavailable(
                 f"session {part['session_id']} is {part.get('status') or 'unknown'}, not finished"
             )
@@ -114,40 +107,12 @@ def _fingerprint(job: CanvasJob, parts: list[dict[str, Any]]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
-def _why(exc: IrisApiError, session_id: str) -> str:
-    code = exc.code or ""
-    if code == "tagged_pdf_unavailable":
-        return "this Iris does not make tagged PDFs"
-    if code in ("session_not_found", "session_expired") or exc.status_code == 410:
-        return f"Iris no longer has session {session_id}"
-    if code == "no_source_pdf":
-        return f"session {session_id} was not made from one PDF"
-    if code == "invalid_state":
-        return f"session {session_id} has not finished"
-    if exc.status_code == 504 or code == "timeout":
-        return f"Iris timed out tagging session {session_id}"
-    if exc.status_code in (400, 422):
-        return f"Iris's tagger refused session {session_id} ({code or exc.status_code})"
-    return str(exc)
-
-
-async def _tag_part(iris: IrisClient, session_id: str) -> TaggedPdf:
-    for attempt in range(1, _BUSY_ATTEMPTS + 1):
-        try:
-            return await iris.tagged_pdf(session_id)
-        except IrisApiError as exc:
-            if exc.status_code in (429, 503) and attempt < _BUSY_ATTEMPTS:
-                await asyncio.sleep(min(exc.retry_after or 5.0, _BUSY_WAIT_CAP_SECONDS))
-                continue
-            raise TaggedPdfUnavailable(_why(exc, session_id)) from exc
-    raise TaggedPdfUnavailable(f"Iris stayed busy tagging session {session_id}")
-
-
-async def iris_tagged_pdf(job: CanvasJob, *, iris: IrisClient | None = None) -> IrisPdf:
+async def iris_tagged_pdf(job: CanvasJob) -> IrisPdf:
     """The job's original PDF, tagged by Iris: from the store, else made now."""
     if not enabled():
         raise TaggedPdfUnavailable("turned off (IRIS_TAGGED_PDF=false)")
-    parts = _finished_parts(job)
+    service = get_conversion_service()
+    parts = _finished_parts(service, job)
     key = _fingerprint(job, parts)
     job_id = job.reflow_job_id
     name = download_name(job)
@@ -166,10 +131,9 @@ async def iris_tagged_pdf(job: CanvasJob, *, iris: IrisClient | None = None) -> 
         if stored is not None:
             return IrisPdf(stored, name)
 
-        iris = iris or IrisClient()
         try:
-            offered = (await iris.limits()).tagged_pdf
-        except IrisApiError as exc:
+            offered = (await service.capabilities()).tagged_pdf
+        except ConversionError as exc:
             raise TaggedPdfUnavailable(f"could not read Iris's limits: {exc}") from exc
         if not offered:
             raise TaggedPdfUnavailable("this Iris does not make tagged PDFs")
@@ -177,9 +141,9 @@ async def iris_tagged_pdf(job: CanvasJob, *, iris: IrisClient | None = None) -> 
         pieces: list[bytes] = []
         warnings: list[str] = []
         for part in parts:
-            tagged = await _tag_part(iris, str(part["session_id"]))
+            tagged = await service.tagged_pdf(str(part["session_id"]))
             pieces.append(tagged.pdf)
-            warnings.extend(w for w in tagged.warning_codes if w not in warnings)
+            warnings.extend(w for w in tagged.warnings if w not in warnings)
         if len(pieces) == 1:
             pdf = pieces[0]
         else:

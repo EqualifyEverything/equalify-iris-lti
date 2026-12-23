@@ -51,8 +51,8 @@ def main() -> int:
 
     production = _text(settings, "environment").lower() != "dev"
 
-    from connector.canvas.iris_client import uses_public_iris
     from connector.config import PUBLIC_IRIS_URL
+    from connector.conversion.iris.client import uses_public_iris
 
     if uses_public_iris():
         print(
@@ -67,7 +67,7 @@ def main() -> int:
             "server.api_token in Iris and the same value here."
         )
     if "--offline" not in sys.argv:
-        _check_iris()
+        _check_conversion_service()
 
     for name in ("token_encryption_key", "csrf_secret_key"):
         if not _secret(getattr(settings, name, None)):
@@ -148,46 +148,50 @@ def main() -> int:
     return 1 if errors else 0
 
 
-def _check_iris() -> None:
+def _check_conversion_service() -> None:
     """Is Iris reachable, open, and taking our token? (Skip with --offline.)"""
     import asyncio
 
-    from connector.canvas.iris_client import IrisApiError, IrisClient, uses_public_iris
+    from connector.conversion import ConversionError, get_conversion_service
 
     async def probe() -> None:
-        iris = IrisClient()
-        try:
-            health = await iris.health()
-        except IrisApiError as exc:
+        service = get_conversion_service()
+        name = service.display_name
+        health = await service.health()
+        why = "; ".join(health.reasons)
+        if not health.reachable:
             errors.append(
-                f"Iris is not reachable at {iris.base_url}: {exc.message}. Start Iris or fix "
+                f"{name} is not reachable at {service.base_url}: {why}. Start {name} or fix "
                 "IRIS_API_BASE_URL (inside Docker, localhost is the connector's own container)."
             )
             return
-        if health.get("service") != "equalify-iris":
-            warnings.append(f"{iris.base_url} answered /v1/health, but not as Iris: {health}")
+        if not health.recognized:
+            warnings.append(f"{service.base_url} answered its health check, but not as {name}.")
+        if not health.ready:
+            warnings.append(f"{name} at {service.base_url} is not ready: {why}")
         try:
-            if await iris.is_open():
-                if not uses_public_iris():
+            if await service.allows_anonymous():
+                if not service.is_public:
                     errors.append(
-                        f"Iris at {iris.base_url} answers without a token. Set server.api_token "
-                        "in Iris (and IRIS_API_TOKEN here) and restart it."
+                        f"{name} at {service.base_url} answers without a token. Set one there and "
+                        f"here, and restart it. {service.credentials_hint}"
                     )
             else:
-                await iris.me()
-        except IrisApiError as exc:
-            if exc.status_code == 401:
-                errors.append("Iris refuses IRIS_API_TOKEN. It must equal Iris's server.api_token.")
+                await service.check_credentials()
+        except ConversionError as exc:
+            if exc.is_auth_failure:
+                errors.append(f"{name} refuses our token. {service.credentials_hint}")
             else:
-                warnings.append(f"The Iris token check failed: {exc.message}")
+                warnings.append(f"The {name} token check failed: {exc.message}")
         try:
-            limits = await iris.limits(use_cache=False)
+            capabilities = await service.capabilities(use_cache=False)
+            pages = capabilities.max_pages or "unlimited"
             print(
-                f"INFO: Iris {health.get('version', '?')} at {iris.base_url}: "
-                f"{limits.max_pages} pages per session, tagged PDF {'on' if limits.tagged_pdf else 'off'}."
+                f"INFO: {name} {health.version or '?'} at {service.base_url}: "
+                f"{pages} pages per session, tagged PDF {'on' if capabilities.tagged_pdf else 'off'}."
             )
-        except IrisApiError as exc:
-            warnings.append(f"Could not read Iris's limits: {exc.message}")
+        except ConversionError as exc:
+            warnings.append(f"Could not read {name}'s limits: {exc.message}")
 
     asyncio.run(probe())
 

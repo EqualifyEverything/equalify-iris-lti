@@ -16,7 +16,6 @@ import time
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
 from connector.canvas.iris_jobs import BACKOFF_KEY
 from connector.canvas.state import (
     CURRENT_CONSENT_VERSION,
@@ -25,6 +24,8 @@ from connector.canvas.state import (
     put_consent,
     put_job,
 )
+from connector.conversion.iris import client as iris_client
+from connector.conversion.iris.service import IrisService
 
 from tests.integration.iris_fakes import (
     COURSE,
@@ -84,12 +85,12 @@ async def test_a_part_iris_expired_is_sent_again_while_the_document_is_wanted(re
             return_value=httpx.Response(200, text=_iris_doc("<p>Part two</p>")))
         _diagnostics(router)
 
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
         job = await get_job(redis, "job-iris-1")
         assert job.status == "processing"
         assert job.iris_parts[1]["session_id"] is None and job.iris_parts[1]["status"] == "pending"
 
-        await _tick(redis, iris_client.IrisClient())  # re-upload, poll, complete, page
+        await _tick(redis, IrisService())  # re-upload, poll, complete, page
     assert upload.call_count == 1
     job = await get_job(redis, "job-iris-1")
     assert job.status == "awaiting_review", job.error
@@ -111,8 +112,8 @@ async def test_an_expired_part_of_a_stalled_job_fails_it_once(redis, canvas):
         status_b = router.get(f"{IRIS}/v1/sessions/ses_b").mock(return_value=httpx.Response(
             200, json={**READY, "expired_at": "2026-10-01T00:00:00.000Z"}))
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _tick(redis, iris_client.IrisClient())
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
+        await _tick(redis, IrisService())
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed" and job.iris_stalled_at is None
     assert "no longer has these pages" in job.error and "Try again" in job.error
@@ -136,7 +137,7 @@ async def test_every_failed_part_is_recorded_and_retry_sends_them_all(redis, can
         router.get(f"{IRIS}/v1/sessions/ses_b").mock(return_value=httpx.Response(404, json={
             "error": {"code": "session_not_found", "message": "No such session"}}))
         router.get(f"{IRIS}/v1/sessions/ses_c").mock(return_value=httpx.Response(200, json=READY))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed"
     # Part 2 was lost while the job was wanted, so it went back for upload;
@@ -163,7 +164,7 @@ async def test_output_gone_at_completion_is_a_lost_part(redis, canvas):
         router.get(f"{IRIS}/v1/sessions/ses_a").mock(return_value=httpx.Response(200, json=READY))
         router.get(f"{IRIS}/v1/sessions/ses_a/output").mock(return_value=httpx.Response(410, json={
             "error": {"code": "session_expired", "message": "expired"}}))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     job = await get_job(redis, "job-iris-1")
     assert job.status == "processing" and not job.completed_at
     assert job.iris_parts[0]["status"] == "pending" and job.iris_parts[0]["lost_resends"] == 1
@@ -185,9 +186,9 @@ async def test_uploads_with_no_answer_are_retried_a_bounded_number_of_times(redi
         ])
         for _ in range(4):
             await redis.delete(BACKOFF_KEY.format())
-            await _tick(redis, iris_client.IrisClient())
+            await _tick(redis, IrisService())
         await redis.delete(BACKOFF_KEY.format())
-        await _tick(redis, iris_client.IrisClient())  # nothing left to try
+        await _tick(redis, IrisService())  # nothing left to try
     assert upload.call_count == 4  # the 429 did not count against the part
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed"
@@ -210,13 +211,13 @@ async def test_a_stalled_job_whose_part_iris_rejects_is_not_sent_again(redis, ca
             422, json={"error": {"code": "pdf_conversion_failed", "message": "Could not process"}}))
         router.get(f"{IRIS}/v1/sessions/ses_a").mock(
             return_value=httpx.Response(200, json={"status": "running"}))
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
         job = await get_job(redis, "job-iris-1")
         # Failed for good straight away; not mistaken for Iris coming back.
         assert job.status == "failed" and job.iris_stalled_at is None
         assert "Could not process" in job.error
         for _ in range(2):
-            await _tick(redis, iris_client.IrisClient())
+            await _tick(redis, IrisService())
     assert upload.call_count == 1
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed" and job.iris_stalled_at is None
@@ -239,12 +240,12 @@ async def test_a_course_waits_until_its_owner_accepts_the_current_disclaimer(red
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_1", "status": "queued", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
         assert fake.calls == [] and upload.call_count == 0
         assert not await already_processed(redis, COURSE, "f1")
 
         await _consent(redis, "owner-1")
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 1
 
 
@@ -268,7 +269,7 @@ async def test_a_copy_of_a_failed_or_deleted_conversion_is_converted(redis):
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(
             201, json={"session_id": "ses_1", "status": "queued", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 1
     assert len(await redis.keys("*canvas:job:*")) == 2
 
@@ -460,7 +461,7 @@ async def test_a_gateway_502_is_an_outage_not_an_uncertain_upload(redis, canvas)
         upload = router.post(f"{IRIS}/v1/sessions").mock(return_value=httpx.Response(502, text="Bad Gateway"))
         for _ in range(5):
             await redis.delete(BACKOFF_KEY.format())
-            await _tick(redis, iris_client.IrisClient())
+            await _tick(redis, IrisService())
     assert upload.call_count == 5
     job = await get_job(redis, "job-iris-1")
     assert job.status == "processing"  # waits out the outage, never gives up
@@ -479,7 +480,7 @@ async def test_a_404_that_is_not_iris_does_not_forget_sessions(redis, canvas):
         router.get(url__regex=rf"{IRIS}/v1/sessions/ses_[ab]$").mock(
             return_value=httpx.Response(404, text="<html>Not Found</html>"))
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _tick(redis, iris_client.IrisClient())
+        await _tick(redis, IrisService())
     assert upload.call_count == 0
     job = await get_job(redis, "job-iris-1")
     assert job.status == "processing"
@@ -500,12 +501,12 @@ async def test_an_upload_cut_short_by_a_restart_still_counts(redis):
     for _ in range(3):
         job = await get_job(redis, "job-iris-1")
         with pytest.raises(asyncio.CancelledError):
-            await upload_pending_parts(redis, Restarting(), job, pdf)
+            await upload_pending_parts(redis, IrisService(Restarting()), job, pdf)
     job = await get_job(redis, "job-iris-1")
     assert job.iris_parts[0]["upload_attempts"] == 3
     with respx.mock(assert_all_called=False) as router:
         upload = router.post(f"{IRIS}/v1/sessions")
-        await upload_pending_parts(redis, iris_client.IrisClient(), job, pdf)
+        await upload_pending_parts(redis, IrisService(), job, pdf)
     assert upload.call_count == 0
     job = await get_job(redis, "job-iris-1")
     assert job.status == "failed" and "did not confirm receiving" in job.error
@@ -527,7 +528,7 @@ async def test_uploads_stop_when_the_job_is_deleted(redis):
 
     await put_job(redis, _job(iris_parts=_parts((1, 15, None, "pending"), (16, 30, None, "pending"))))
     job = await get_job(redis, "job-iris-1")
-    assert await upload_pending_parts(redis, DeletedMidway(), job, _pdf(30)) is False
+    assert await upload_pending_parts(redis, IrisService(DeletedMidway()), job, _pdf(30)) is False
     assert DeletedMidway.calls == 1
     assert await get_job(redis, "job-iris-1") is None
 
@@ -561,7 +562,7 @@ async def test_a_copy_of_a_stalled_conversion_is_aliased_not_converted_again(red
     with respx.mock(assert_all_called=False) as router:
         _mock_limits(router)
         upload = router.post(f"{IRIS}/v1/sessions")
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
     assert upload.call_count == 0
     assert await get_file_alias(redis, COURSE, "f2") == "stalled-1"
 

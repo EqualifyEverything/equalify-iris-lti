@@ -14,6 +14,10 @@
 A 429 from Iris, or Iris being unreachable, sets a back-off in Redis that
 both workers respect, so a course with fifty new PDFs is fed to Iris at the
 rate it asks for.
+
+Each step uses the campus's conversion service through
+:class:`connector.conversion.ConversionService`. A part's ``session_id`` is
+the reference that service gave it.
 """
 
 from __future__ import annotations
@@ -30,12 +34,11 @@ from redis.asyncio import Redis
 
 from ..campus.scope import setting
 from ..config import settings
-from .iris_client import (
-    FINISHED_STATUSES,
-    IN_FLIGHT_STATUSES,
-    STATUS_FAILED,
-    IrisApiError,
-    IrisClient,
+from ..conversion import (
+    IN_FLIGHT,
+    ConversionError,
+    ConversionService,
+    ConversionStatus,
 )
 from .iris_documents import (
     DocumentPrepError,
@@ -55,6 +58,13 @@ from .state import (
 from .tenant import ck
 
 logger = logging.getLogger(__name__)
+
+# The two part statuses the connector sets itself: not sent yet, and failed.
+# Any other is the conversion service's own word.
+PART_PENDING = "pending"
+PART_FAILED = "failed"
+# Pages per part when the service's limit cannot be read.
+_FALLBACK_MAX_PAGES = 25
 
 BACKOFF_KEY = ck("canvas:iris-upload-backoff")
 UPLOAD_LOCK_KEY = ck("canvas:iris-upload-lock:{job_id}")
@@ -134,16 +144,19 @@ def prepare_document(pdf: bytes) -> PreparedDocument:
     return PreparedDocument(pdf_bytes=pdf, page_count=pages, sha256=hashlib.sha256(pdf).hexdigest())
 
 
-async def max_pages_per_session(iris: IrisClient) -> int:
+async def max_pages_per_session(service: ConversionService) -> int | None:
+    """Most pages one part may have, or None when nothing limits it."""
     configured = int(settings.iris_max_pages_per_session or 0)
     try:
-        published = (await iris.limits()).max_pages
-    except IrisApiError as exc:
-        logger.warning("Could not read Iris limits (%s); assuming 25 pages per session", exc)
-        published = 25
-    if configured:
-        return max(1, min(configured, published))
-    return max(1, published)
+        published = (await service.capabilities()).max_pages
+    except ConversionError as exc:
+        logger.warning(
+            "Could not read %s limits (%s); assuming %d pages per session",
+            service.display_name, exc, _FALLBACK_MAX_PAGES,
+        )
+        published = _FALLBACK_MAX_PAGES
+    limits = [n for n in (configured, published) if n]
+    return max(1, min(limits)) if limits else None
 
 
 def estimate_cost_cents(pages: int) -> int:
@@ -170,7 +183,7 @@ def new_job(
     uploader: str,
     platform_id: str | None,
     prepared: PreparedDocument,
-    max_pages: int,
+    max_pages: int | None,
     reserved_cents: int | None,
     held: bool = False,
     privacy_check: dict[str, Any] | None = None,
@@ -183,10 +196,10 @@ def new_job(
             "first_page": first,
             "last_page": last,
             "session_id": None,
-            "status": "pending",
+            "status": PART_PENDING,
             "error": None,
         }
-        for i, (first, last) in enumerate(plan_parts(prepared.page_count, max_pages))
+        for i, (first, last) in enumerate(plan_parts(prepared.page_count, max_pages or prepared.page_count))
     ]
     return CanvasJob(
         reflow_job_id=new_job_id(),
@@ -252,7 +265,7 @@ def pending_parts(job: CanvasJob) -> list[dict[str, Any]]:
     """Parts waiting to be uploaded: no session yet, and not given up on."""
     return [
         p for p in (job.iris_parts or [])
-        if not p.get("session_id") and p.get("status") != STATUS_FAILED
+        if not p.get("session_id") and p.get("status") != PART_FAILED
     ]
 
 
@@ -286,7 +299,7 @@ def _failures_message(job: CanvasJob, failed: list[dict[str, Any]]) -> str:
 
 async def upload_pending_parts(
     redis: Redis,
-    iris: IrisClient,
+    service: ConversionService,
     job: CanvasJob,
     pdf_bytes: bytes,
 ) -> bool:
@@ -326,12 +339,12 @@ async def upload_pending_parts(
         if not await put_job(redis, job):
             return False  # deleted: send nothing more
         try:
-            created = await iris.create_session(_part_name(job.canvas_file_name), data)
-        except IrisApiError as exc:
+            sent = await service.submit(_part_name(job.canvas_file_name), data)
+        except ConversionError as exc:
             await _upload_failed(redis, job, part, exc)
             return False
-        part["session_id"] = str(created["session_id"])
-        part["status"] = str(created.get("status") or "queued")
+        part["session_id"] = sent.ref
+        part["status"] = sent.raw_status
         part["error"] = None
         part["upload_attempts"] = 0
         if not await put_job(redis, job):
@@ -353,7 +366,7 @@ async def _give_up_on_part(
     redis: Redis, job: CanvasJob, part: dict[str, Any], last: str,
 ) -> None:
     attempts = int(part.get("upload_attempts") or 0)
-    part["status"] = STATUS_FAILED
+    part["status"] = PART_FAILED
     part["error"] = (
         f"Iris did not confirm receiving these pages after {attempts} attempts (last: {last})"
     )
@@ -364,11 +377,11 @@ async def _give_up_on_part(
 
 
 async def _upload_failed(
-    redis: Redis, job: CanvasJob, part: dict[str, Any], exc: IrisApiError,
+    redis: Redis, job: CanvasJob, part: dict[str, Any], exc: ConversionError,
 ) -> None:
     status = exc.status_code
     attempts = int(part.get("upload_attempts") or 0)
-    if status in (401, 403):
+    if exc.is_auth_failure:
         logger.error(
             "Iris refused our credentials (HTTP %s). Check IRIS_API_TOKEN "
             "against Iris's server.api_token.", status,
@@ -392,7 +405,7 @@ async def _upload_failed(
         await set_upload_backoff(redis, wait, exc.message, status_code=status)
         await put_job(redis, job)
         return
-    if status is None or status in (429, 502, 503, 504):
+    if exc.is_transient:
         # Throttled, busy, or never reached Iris: nothing was created.
         await set_upload_backoff(redis, exc.retry_after, exc.message, status_code=status)
         part["upload_attempts"] = max(0, attempts - 1)
@@ -401,7 +414,7 @@ async def _upload_failed(
         return
     # Iris refused the content itself (a page too heavy for the model, an
     # unreadable PDF): retrying the same bytes cannot help.
-    part["status"] = STATUS_FAILED
+    part["status"] = PART_FAILED
     part["error"] = exc.message
     job.status = "failed"
     job.error = _failures_message(job, [part])
@@ -428,15 +441,6 @@ class PartsState:
 _LOST_DETAIL = "Iris no longer has these pages (its copy was deleted or expired)"
 
 
-def _is_lost(exc: IrisApiError) -> bool:
-    """Iris itself saying the session is gone. A 404 from anything else (a
-    wrong base URL, a proxy route) is an error to report, not a reason to
-    forget a session that may still be converting, and pay for it again."""
-    return (exc.status_code == 404 and exc.code == "session_not_found") or (
-        exc.status_code == 410 and exc.code == "session_expired"
-    )
-
-
 def _part_lost(job: CanvasJob, part: dict[str, Any]) -> bool:
     """Iris lost a part. Re-send it while the document is wanted; otherwise
     fail it. Returns True when the part was reset for upload."""
@@ -446,22 +450,21 @@ def _part_lost(job: CanvasJob, part: dict[str, Any]) -> bool:
             "Iris lost session %s (%s of job %s); sending those pages again",
             part.get("session_id"), _where(job, part), job.reflow_job_id,
         )
-        part.update(session_id=None, status="pending", error=None, lost_resends=resends + 1)
+        part.update(session_id=None, status=PART_PENDING, error=None, lost_resends=resends + 1)
         part["upload_attempts"] = 0
         return True
-    part["status"] = STATUS_FAILED
+    part["status"] = PART_FAILED
     part["error"] = _LOST_DETAIL
     return False
 
 
-async def poll_parts(redis: Redis, iris: IrisClient, job: CanvasJob) -> PartsState:
+async def poll_parts(redis: Redis, service: ConversionService, job: CanvasJob) -> PartsState:
     """Read every uploaded part's session and summarize the job's state.
 
     Every part is read, so a job with several failed or lost parts records
-    all of them at once and one "Try again" re-sends them all. A session
-    Iris deleted or expired (``expired_at`` on its status, or 404/410) is
-    lost: re-sent automatically while the document is wanted, failed
-    otherwise.
+    all of them at once and one "Try again" re-sends them all. A part the
+    service lost is re-sent automatically while the document is wanted, and
+    failed otherwise.
     """
     state = PartsState()
     parts = job.iris_parts or []
@@ -471,36 +474,36 @@ async def poll_parts(redis: Redis, iris: IrisClient, job: CanvasJob) -> PartsSta
     failed: list[dict[str, Any]] = []
     all_finished = True
     before = json.dumps(parts, sort_keys=True)
+    sent = [p for p in parts if p.get("session_id")]
+    statuses = await service.statuses([str(p["session_id"]) for p in sent])
+    current = {str(p["session_id"]): s for p, s in zip(sent, statuses, strict=True)}
     for part in parts:
-        sid = str(part.get("session_id") or "")
-        if not sid:  # failed before it was ever uploaded
+        if not part.get("session_id"):  # failed before it was ever uploaded
             failed.append(part)
             all_finished = False
             continue
-        try:
-            session: dict[str, Any] | None = await iris.get_session(sid)
-        except IrisApiError as exc:
-            if not _is_lost(exc):
-                raise
-            session = None
-        if session is None or session.get("expired_at"):
+        now = current[str(part["session_id"])]
+        if now.lost:
             all_finished = False
             if _part_lost(job, part):
                 state.resent = True
             else:
                 failed.append(part)
             continue
-        status = str(session.get("status") or "")
-        part["status"] = status
-        if status == STATUS_FAILED:
-            part["error"] = str(session.get("error") or "conversion failed")
+        if now.status in (ConversionStatus.FAILED, ConversionStatus.CANCELLED):
+            part["status"] = PART_FAILED
+            part["error"] = now.error or (
+                "conversion was cancelled" if now.status is ConversionStatus.CANCELLED
+                else "conversion failed"
+            )
             failed.append(part)
             all_finished = False
-        elif status in IN_FLIGHT_STATUSES:
+            continue
+        part["status"] = now.raw_status
+        if now.status in IN_FLIGHT:
             state.in_flight = True
-            state.phases.append(f"{status}:{session.get('phase') or ''}")
-            all_finished = False
-        elif status not in FINISHED_STATUSES:
+            state.phases.append(f"{now.raw_status}:{now.phase or ''}")
+        if now.status is not ConversionStatus.READY:
             all_finished = False
     if failed:
         state.failed = True
@@ -513,7 +516,7 @@ async def poll_parts(redis: Redis, iris: IrisClient, job: CanvasJob) -> PartsSta
     return state
 
 
-async def complete_job(redis: Redis, iris: IrisClient, job: CanvasJob) -> bool:
+async def complete_job(redis: Redis, service: ConversionService, job: CanvasJob) -> bool:
     """Fetch, stitch and store the finished document. Idempotent.
 
     Returns False when a part's output turned out to be gone (Iris deleted
@@ -525,9 +528,9 @@ async def complete_job(redis: Redis, iris: IrisClient, job: CanvasJob) -> bool:
     for part in parts:
         sid = str(part["session_id"])
         try:
-            html = await iris.get_output(sid)
-        except IrisApiError as exc:
-            if not _is_lost(exc):
+            html = await service.fetch_html(sid)
+        except ConversionError as exc:
+            if not exc.is_lost:
                 raise
             if not _part_lost(job, part):
                 job.status = "failed"
@@ -552,7 +555,7 @@ async def complete_job(redis: Redis, iris: IrisClient, job: CanvasJob) -> bool:
     job.iris_report = doc.report.to_dict()
     job.content_lang = doc.lang
     job.completed_at = time.time()
-    job.iris_usage = await _usage(iris, [str(p["session_id"]) for p in parts])
+    job.iris_usage = await service.usage([str(p["session_id"]) for p in parts])
     await _true_up_cost(redis, job)
     await put_job(redis, job)
     logger.info(
@@ -562,52 +565,6 @@ async def complete_job(redis: Redis, iris: IrisClient, job: CanvasJob) -> bool:
         doc.report.uncorrected_pages, len(doc.report.unresolved),
     )
     return True
-
-
-_TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write")
-
-
-async def _usage(iris: IrisClient, session_ids: list[str]) -> dict[str, Any] | None:
-    """Sum Iris's token counts over the job's sessions, or None if Iris
-    can't say."""
-    totals: dict[str, Any] = {k: 0 for k in _TOKEN_FIELDS}
-    totals["model_calls"] = 0
-    models: set[str] = set()
-    got_any = False
-    for sid in session_ids:
-        try:
-            diag = await iris.get_diagnostics(sid)
-        except IrisApiError as exc:
-            logger.info("Iris diagnostics unavailable for %s: %s", sid, exc)
-            continue
-        got_any = True
-        tokens = diag.get("tokens") or {}
-        for k in _TOKEN_FIELDS:
-            totals[k] += int(tokens.get(k) or 0)
-        totals["model_calls"] += int((diag.get("model_calls") or {}).get("count") or 0)
-        for agent in (diag.get("by_agent") or {}).values():
-            models.update(str(m) for m in (agent.get("models") or []))
-    if not got_any:
-        return None
-    totals["models"] = sorted(models)
-    totals["sessions"] = len(session_ids)
-    cost = _cost_cents(totals)
-    if cost is not None:
-        totals["cost_cents"] = cost
-    return totals
-
-
-def _cost_cents(totals: dict[str, Any]) -> int | None:
-    prices = {
-        "input": float(settings.iris_price_input_per_mtok_usd or 0),
-        "output": float(settings.iris_price_output_per_mtok_usd or 0),
-        "cache_read": float(settings.iris_price_cache_read_per_mtok_usd or 0),
-        "cache_write": float(settings.iris_price_cache_write_per_mtok_usd or 0),
-    }
-    if not any(prices.values()):
-        return None
-    usd = sum(int(totals.get(k) or 0) / 1_000_000 * price for k, price in prices.items())
-    return int(round(usd * 100))
 
 
 async def _true_up_cost(redis: Redis, job: CanvasJob) -> None:
@@ -624,20 +581,18 @@ async def _true_up_cost(redis: Redis, job: CanvasJob) -> None:
         logger.exception("Spend true-up failed for job %s", job.reflow_job_id)
 
 
-async def close_sessions(iris: IrisClient, job: CanvasJob) -> int:
-    """Close every session of an approved job. Returns how many closed."""
+async def close_sessions(service: ConversionService, job: CanvasJob) -> int:
+    """Tell the service a person accepted an approved job's parts. Returns how
+    many it took."""
     closed = 0
     for part in job.iris_parts or []:
         sid = str(part.get("session_id") or "")
         if not sid:
             continue
         try:
-            await iris.close_session(sid)
-            closed += 1
-        except IrisApiError as exc:
-            # 409: already closed or re-running; 404/410: gone. Nothing to do.
-            if exc.status_code not in (404, 409, 410):
-                logger.warning("Could not close Iris session %s: %s", sid, exc)
+            closed += await service.accept(sid)
+        except ConversionError as exc:
+            logger.warning("Could not close %s session %s: %s", service.display_name, sid, exc)
     return closed
 
 
@@ -710,7 +665,7 @@ async def requeue_job(redis: Redis, job: CanvasJob) -> Requeued:
         if parts:
             resend = [
                 p for p in parts
-                if p.get("status") == STATUS_FAILED or not p.get("session_id")
+                if p.get("status") == PART_FAILED or not p.get("session_id")
             ]
             pages = sum(int(p["last_page"]) - int(p["first_page"]) + 1 for p in resend)
             estimate = estimate_cost_cents(pages) if pages else 0
@@ -726,7 +681,7 @@ async def requeue_job(redis: Redis, job: CanvasJob) -> Requeued:
                     )
                 job.reserved_cost_cents = int(job.reserved_cost_cents or 0) + estimate
             for p in resend:
-                p.update(session_id=None, status="pending", error=None,
+                p.update(session_id=None, status=PART_PENDING, error=None,
                          upload_attempts=0, lost_resends=0)
             job.status = "processing"
             job.error = None

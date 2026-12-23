@@ -14,7 +14,6 @@ import time
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
 from connector.canvas.client import CanvasClient, _created_at
 from connector.canvas.state import (
     already_processed,
@@ -23,6 +22,7 @@ from connector.canvas.state import (
     start_uploads_since,
 )
 from connector.config import settings
+from connector.conversion.iris.service import IrisService
 from connector.workers.canvas_watcher import _scan_course
 
 from tests.integration.iris_fakes import COURSE, IRIS, FakeCanvas, _mock_limits, _pdf
@@ -50,7 +50,7 @@ async def test_a_new_upload_is_converted_and_an_older_pdf_is_not(redis):
     })
     with respx.mock(assert_all_called=False) as router:
         upload = _iris_accepts(router)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     assert upload.call_count == 1
     assert await already_processed(redis, COURSE, "new")
@@ -65,7 +65,7 @@ async def test_the_first_scan_starts_the_clock(redis):
     fake = FakeCanvas(course_files={"before": ("Syllabus.pdf", _pdf(1), time.time() - 3600)})
     with respx.mock(assert_all_called=False) as router:
         upload = _iris_accepts(router)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     started = await get_uploads_since(redis, COURSE)
     assert started is not None and abs(started - time.time()) < 60
@@ -83,7 +83,7 @@ async def test_turned_off_new_uploads_wait_for_the_drop_folder(redis, monkeypatc
     fake = FakeCanvas(course_files={"new": ("Week 1.pdf", _pdf(2), T0 + 60)})
     with respx.mock(assert_all_called=False) as router:
         upload = _iris_accepts(router)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     assert upload.call_count == 0
     assert "new-uploads" not in fake.calls
@@ -109,7 +109,7 @@ async def test_the_course_wide_switch_still_takes_everything(redis, monkeypatch)
     fake = FakeCanvas(course_files={"old": ("Old reading.pdf", _pdf(2), T0 - 3600)})
     with respx.mock(assert_all_called=False) as router:
         upload = _iris_accepts(router)
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     assert upload.call_count == 1
     assert "new-uploads" not in fake.calls

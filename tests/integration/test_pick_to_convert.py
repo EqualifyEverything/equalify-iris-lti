@@ -8,7 +8,6 @@ import time
 import httpx
 import pytest
 import respx
-from connector.canvas import iris_client
 from connector.canvas.state import (
     CanvasJob,
     already_processed,
@@ -20,6 +19,7 @@ from connector.canvas.state import (
     requested_files,
 )
 from connector.config import settings
+from connector.conversion.iris.service import IrisService
 
 from tests.integration.iris_fakes import COURSE, IRIS, FakeCanvas, _mock_limits, _pdf
 
@@ -138,7 +138,7 @@ async def test_the_watcher_converts_picked_pdfs_and_forgets_them(redis, monkeypa
         _mock_limits(router)
         router.post(f"{IRIS}/v1/sessions").mock(
             return_value=httpx.Response(201, json={"session_id": "ses_p", "status": "running", "image_count": 2}))
-        await _scan_course(redis, fake, iris_client.IrisClient(), COURSE)
+        await _scan_course(redis, fake, IrisService(), COURSE)
 
     import hashlib
 

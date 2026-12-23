@@ -6,7 +6,6 @@ from __future__ import annotations
 import time
 
 import pytest
-from connector.canvas import iris_client
 from connector.canvas.publishing import (
     Actor,
     claim_availability_check,
@@ -18,6 +17,7 @@ from connector.canvas.publishing import (
     write_html_file,
 )
 from connector.canvas.state import get_job, list_approval_events, put_edited_html, put_iris_body, put_job
+from connector.conversion.iris.service import IrisService
 
 from tests.integration.iris_fakes import _job, _pdf, _png
 
@@ -51,7 +51,7 @@ async def _ready(redis, canvas, *, status: str = "awaiting_review"):
 async def _tick(redis):
     from connector.workers.bridge_worker import _tick as bridge_tick
 
-    await bridge_tick(redis, iris_client.IrisClient())
+    await bridge_tick(redis, IrisService())
 
 
 @pytest.mark.asyncio

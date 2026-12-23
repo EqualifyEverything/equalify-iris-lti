@@ -375,14 +375,15 @@ async def usage(redis: Redis) -> dict[str, Any]:
         row["spend_month_cents"] = await get_monthly_spend_cents(redis, course_id)
         spend_month += row["spend_month_cents"]
     decisions = Counter(str(e.get("action")) for e in await list_approval_events(redis, since=month_start))
-    from .iris_client import IrisClient, uses_public_iris
+    from ..conversion import get_conversion_service
 
     campus = current()
+    service = get_conversion_service()
     return {
         "campus": {"name": campus.label, "home": campus.is_home,
                    "cap_cents": campus.monthly_cap_usd * 100,
                    "spend_this_month_cents": await get_campus_spend_cents(redis)},
-        "iris": {"url": IrisClient().base_url, "public": uses_public_iris(),
+        "iris": {"url": service.base_url, "public": service.is_public,
                  "shared": campus.iris() is None and not campus.is_home},
         "documents": sum(by_status.values()),
         "by_status": dict(by_status),
