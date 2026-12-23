@@ -3,6 +3,15 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Iris is reached through an interface (`connector/conversion/`) that another
+  conversion service can implement. Conversions, stored data and settings are
+  unchanged; some startup and preflight messages are reworded. See
+  [docs/CONVERSION_SERVICES.md](docs/CONVERSION_SERVICES.md).
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

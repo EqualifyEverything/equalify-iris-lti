@@ -85,6 +85,10 @@ monthly cap (`canvas/spend_cap.py`). Long PDFs are cut into parts no
 longer than Iris's page limit (`canvas/iris_documents.py`), and each part
 is sent as an Iris session.
 
+**Conversion service** (`conversion/`). The workers reach Iris through an
+interface, so another service can be added beside it. See
+[CONVERSION_SERVICES.md](CONVERSION_SERVICES.md).
+
 **Bridge** (`workers/bridge_worker.py`). It polls Iris for each part. When
 every part is ready it joins the parts' HTML in page order
 (`canvas/iris_output.py`), sanitizes it, lifts the pictures Iris described
